@@ -1,0 +1,68 @@
+# MacBook acceptance checklist
+
+- [ ] Start server, open world and verify all ten original sprites and navigation.
+- [ ] Migrate existing v0.2.4 same-origin workspace setup; reload to check SQLite persistence.
+- [ ] Configure a disposable Git checkout; verify Shipyard read-only status.
+- [ ] Run doctor; validate hc 0.1.23 and installed CLI versions.
+- [ ] Find and bind an existing session whose cwd matches repo; read screen.
+- [ ] With execution enabled, launch each configured runtime/model separately and read its screen; verify session identity and cwd.
+- [ ] Send harmless prompt and verify it reaches the correct CLI, including whether submission requires an additional Enter. Respond manually to any CLI approval.
+- [ ] Test queue dispatch, manual completion, cancel before dispatch and stale-binding handling.
+- [ ] Switch workspace/repository with different crew mappings; verify no cross-binding.
+- [ ] Stop server; verify original Herdr App and terminal sessions remain running.
+- [ ] Backup SQLite. Verify locally manually before confidential office use.
+
+Do not declare final release ready until actual target checks pass. Missing roadmap items: autonomous orchestration with safety rules, larger world map, PR/write worktree management, structured provider-specific telemetry and richer terminal control.
+
+## RC.2 character-first acceptance
+- [ ] Back up RC.1, start RC.2 using the same data path, confirm prior bound terminal is in the conversation picker.
+- [ ] Click Luffy, use + Project and choose a folder directly from the dialogue.
+- [ ] Click + New conversation twice in a disposable repository; verify unique terminal IDs, both sessions stay live and selectable.
+- [ ] Submit a harmless prompt to one conversation, switch to the other, inspect actual CLI to ensure only the selected one received it.
+- [ ] Verify compact dialogue shows real screen excerpt; expand optional raw screen; test blocked approval and clear-waiting state without auto approval.
+- [ ] Close and reopen dialogue; project and selected conversation survive refresh. A different project never shows the first project's terminal.
+
+## RC.3 Command Deck
+- [ ] Existing Office, Personal, Freelance rooms appear without migration or manually adding them.
+- [ ] Add room with name, runtime policy and existing folder.
+- [ ] Click Launch agent in a different room; choose crew and project; verify correct new terminal and model (use disposable repo).
+- [ ] Click its slot and confirm existing conversation displayed in the right dock.
+- [ ] Launch two sessions for same room/project; verify both appear independently and input goes only to selected session.
+- [ ] Exit one CLI normally; verify slot shows closed, not working. Archive one workspace; its room disappears but existing agent is not stopped.
+- [ ] With hc unavailable, room statuses are unknown (not closed), and no fake work is displayed.
+
+## RC.4 Interactive terminal controls
+
+- [ ] Open a newly launched Claude session waiting for folder trust. Check the real path and warning. Confirm normal Send is disabled, and Terminal controls appear.
+- [ ] Click Down; verify selected item changes but the prompt remains, with no automatic Enter.
+- [ ] Explicitly click Enter only after reviewing the selection. Check the terminal status and ability to send a normal prompt when ready.
+- [ ] Test Esc and text answers using a non-sensitive test prompt; Ctrl+C requires an extra confirmation and may interrupt work.
+- [ ] Switch sessions and verify keys go only to the selected conversation.
+- [ ] Check no terminal interaction is possible without execution enabled.
+- Browser regression fixture (disposable fake Core, not actual Claude): from the project root, run `python3 tests/browser_terminal_fixture.py` in one terminal and `TEST_URL=http://127.0.0.1:18784/#/world node tests/browser-terminal.cjs` in another with Playwright and Chromium installed. Stop fixture with Ctrl+C. This browser test could not execute in the build environment because the Chromium executable was missing; Python/HTTP and JS unit tests passed.
+
+## RC.5 Dual-mode conversations
+- [ ] Click Crew setup on World and Edit crew on Crew Members. Change a role/default runtime/model, save, reopen and reload.
+- [ ] In a non-Office workspace select a different allowed runtime for New conversation. Verify correct actual process/model and defaults stay unchanged. Office must not offer Codex/OpenCode.
+- [ ] Launch from Command Deck with a runtime override; reload and verify the saved session label. Older records display unknown model if not recorded.
+- [ ] Install pinned xterm.js using scripts/install-terminal.sh. Open a disposable CLI session; use Live terminal > Connect, type a harmless prompt, use keyboard arrows and explicit approval. Compare actual CLI to browser. Return to Dialogue and confirm same conversation, no new launch.
+- [ ] Detach and switch workspaces; verify original core session stays live. Confirm no keys reach an old session after switching. Test unsupported hc and missing vendor asset error.
+- [ ] Test real Herdr on macOS and browser rendering. Backend real-PTY test uses a fake hc binary and does not verify actual hc attach protocol or xterm assets.
+
+## RC.6 Living crew
+- [ ] Start a real task in Claude Code using Dialogue; close dialogue. Check roster and avatar transition from idle to working within a few seconds. Working crew reaches its station and shows animated monitor. Herdr status is authoritative.
+- [ ] When status changes to done/idle, check crew walks to lounge; no automatic task completion is inferred.
+- [ ] Trigger a legitimate permission prompt in a disposable repo. Check character changes to blocked, gathers around Captain's Call, and queue shows workspace/project/runtime/address. Select the queue row and verify exact session opened. Confirm or deny manually.
+- [ ] Start two sessions for same worker; check blocked wins over working and both are listed independently in Command Deck/attention queue as relevant.
+- [ ] Send two prompts in Dialogue, close/reopen after replies. Check Owner bubbles and identifiable agent excerpts, no duplicated terminal footers. Verify role instructions and live terminal remain usable. Legacy history is marked Imported.
+- [ ] Stop or disconnect Core; check Unknown status, not idle/done. Check scene across workspace changes.
+- [ ] Browser visual/actual Herdr acceptance is pending. Automated tests cover status aggregation, attention queue selection records, pathfinding on shipped maps, dialogue filter/legacy conversion and backend scope guards.
+
+## RC.7 manual Mac/browser acceptance
+- Start on port 8788 with execution enabled. Confirm header RC.7, server configuration and Herdr mappings survive using the same data directory; browser-local history is origin-specific.
+- Launch real work for each available crew member. When Core reports working, the sprite travels to its distinct working position and emits its signature effect; verify idle/blocked transitions and Shanks movement.
+- Disable an idle crew member from Crew Members and re-enable it. Ensure no new launch/prompt while disabled, existing conversation returns, terminal still runs. Confirm disabled blocked session is visible in Captain's Call.
+- Queue a mission, dispatch to a bound terminal, mark complete; check three lanes and history opt-in. Verify narrow screens.
+- Attach two harmless local files and verify names, removal, combined size limit, send confirmation, and agent access to local paths. Check direct terminal controls and runtime-specific command menu after installing xterm.
+- Select a temporary committed Git repo; modify staged/unstaged and untracked files; inspect diffs. Create a new worktree with an unused branch and register as project. Launch an agent there; check main checkout unchanged.
+- Check layout visually in Chrome at desktop and narrow widths; no real Mac/Chrome acceptance claimed in packaged unit tests.
