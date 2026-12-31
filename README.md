@@ -171,7 +171,7 @@ Claude managed Captain requires CLI support for `--restricted`, `--strict-mcp-co
 
 Click a crew member to inspect or open its conversation. Use status chips to focus a zone and Reset camera to restore the view. With multiple sessions per worker, the avatar represents the highest urgency; individual sessions remain available in Command Deck. Animation honors reduced-motion preferences in supported rendering paths.
 
-Dialogue supports separate owner/agent bubbles, copy controls, rich text and local file references. File previews are scoped to the configured project. Attach up to five files totaling 1 MB per message; attachments are copied locally and their paths passed to the agent, not sent as native multimodal attachments.
+Dialogue supports separate owner/agent bubbles, copy controls, rich text and local file references. File previews are scoped to the configured project. Attach up to five files totaling 5 MB per message; attachments are copied locally and their paths passed to the agent, not sent as native multimodal attachments.
 
 **Transcript limitation:** dialogue is reconstructed from terminal screens, not a complete provider event stream. Screen redraws, rolling output and runtime differences can cause missing or repeated content. Use Live terminal to verify ambiguous or incomplete responses. Rich formatting does not guarantee lossless transcript recovery.
 

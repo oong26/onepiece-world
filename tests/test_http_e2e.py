@@ -1,5 +1,5 @@
 """Real HTTP server + real subprocess invocation of an isolated fake hc."""
-import os,tempfile,threading,json,unittest,urllib.request
+import base64,os,tempfile,threading,json,unittest,urllib.request
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from backend.core import Core
@@ -28,6 +28,10 @@ class E2E(unittest.TestCase):
                 output=api("session",{**q,"action":"read"})
                 self.assertIn("mock terminal screen",output["output"])
                 api("session",{**q,"action":"key","conversation":"t42","key":"down"})
+                data=base64.b64encode(b"x"*5_000_000).decode()
+                result=api("session",{**q,"action":"send","conversation":"t42","prompt":"Read file",
+                                      "files":[{"name":"sample.txt","data":data}]})
+                self.assertEqual(Path(result["attachments"][0]["path"]).stat().st_size,5_000_000)
                 m=api("missions",{**q,"action":"create","title":"Review","prompt":"Check tests"})
                 api("missions",{"action":"dispatch","id":m["id"]})
                 self.assertEqual(api("missions?workspace=office")[0]["status"],"sent")

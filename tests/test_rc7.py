@@ -32,7 +32,7 @@ class RC7(unittest.TestCase):
         self.assertIn(str(p), self.core.sent[-1][1])
         self.assertTrue(self.store.path.parent.resolve() in p.resolve().parents)
     def test_attachment_invalid_or_wrong_session_denied(self):
-        for file in [{"name":"../bad","data":"YQ=="},{"name":"a.txt","data":"???"},{"name":"a.txt","data":base64.b64encode(b"x"*1000001).decode()}]:
+        for file in [{"name":"../bad","data":"YQ=="},{"name":"a.txt","data":"???"},{"name":"a.txt","data":base64.b64encode(b"x"*5000001).decode()}]:
             with self.assertRaises(CoreError):self.app.session({**self.q,"action":"send","conversation":"t1","prompt":"Read","files":[file]})
         with self.assertRaises(Invalid):self.app.session({**self.q,"action":"send","conversation":"t2","prompt":"Read","files":[{"name":"a","data":"YQ=="}]})
         self.assertFalse(self.core.sent)

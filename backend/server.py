@@ -4,13 +4,15 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from .core import Core, CoreError, RUNTIMES, KEYS, address, git_info
 from .git_tools import inspect_git, create_worktree
-from .files import save_files, attachment_context
+from .files import save_files, attachment_context, MAX_BASE64_LENGTH
 from .store import Store, Conflict
 from .terminal import Attachments
 from .orchestration import Crew, CAPTAIN, fingerprint
 from .prompts import task_prompt
 ROOT=Path(__file__).resolve().parents[1]
 MAX_BODY=2_000_000
+# Session requests also carry Base64 attachments and per-file padding.
+MAX_SESSION_BODY=MAX_BODY+MAX_BASE64_LENGTH
 ID=re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 class Invalid(ValueError): pass
 
@@ -359,7 +361,8 @@ def handler_for(app,port):
                 q={}
                 if mutate:
                     require(self.headers.get("Content-Type","").split(";")[0]=="application/json","JSON required")
-                    n=int(self.headers.get("Content-Length","0"));require(0<n<=MAX_BODY,"Invalid payload size")
+                    limit=MAX_SESSION_BODY if u.path=="/api/session" else MAX_BODY
+                    n=int(self.headers.get("Content-Length","0"));require(0<n<=limit,"Invalid payload size")
                     q=json.loads(self.rfile.read(n));require(isinstance(q,dict),"Expected object")
                 if bridge:
                     auth=self.headers.get("Authorization","")

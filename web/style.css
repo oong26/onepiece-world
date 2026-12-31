@@ -98,7 +98,7 @@ header #workspace,header #repository{max-width:220px;min-width:120px}.modalhead,
 @media(max-width:600px){#dialogueDock,#deckDialogueDock,.nav-collapsed #dialogueDock,.game-mode #dialogueDock{inset:6px 6px 6px auto;width:calc(100vw - 12px)}#dialoguePanel .dialogtop{gap:6px;padding:8px}#dialoguePanel .dialogtop .portrait-stage{width:40px;height:44px}#dialoguePanel .dialogtop #portrait{width:44px!important;height:44px!important}.dialog-window-actions button,#dialoguePanel #closeDialogue{width:28px;height:30px}#dialoguePanel .dialog-selection,#dialoguePanel .launch-options{padding:5px 8px}#dialoguePanel .composer{padding:7px}#dialoguePanel .composer button{padding:8px 6px;font-size:11px}}
 @media(max-height:650px){#dialoguePanel:not([data-layout=minimized]){overflow-y:auto!important}#dialoguePanel #chatPane{min-height:280px;overflow:visible}}
 
-#gameAttention{display:none}.game-mode #gameAttention{display:inline-block}.file-link{display:inline;padding:0;border:0;background:transparent;color:#8bc8f2;text-decoration:underline;font:inherit;overflow-wrap:anywhere}.crew-skill{display:grid;gap:8px;margin-top:12px}.crew-skill textarea{min-height:90px}#filePreview{width:min(700px,95vw);max-height:90vh}#previewContent{overflow:auto;max-height:65vh;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;padding:12px}#previewContent pre{white-space:pre-wrap}#previewContent h1,#previewContent h2{border-bottom:1px solid #49616c;padding-bottom:8px}
+#gameAttention{display:none}.game-mode #gameAttention{display:inline-block}.file-link{display:inline;padding:0;border:0;background:transparent;color:#8bc8f2;text-decoration:underline;font:inherit;overflow-wrap:anywhere}#filePreview{width:min(700px,95vw);max-height:90vh}#previewContent{overflow:auto;max-height:65vh;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;padding:12px}#previewContent pre{white-space:pre-wrap}#previewContent h1,#previewContent h2{border-bottom:1px solid #49616c;padding-bottom:8px}
 
 /* Dialogue: one scroll surface for messages and terminal excerpts. */
 #dialoguePanel .speech{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;min-height:0}
@@ -112,3 +112,49 @@ header #workspace,header #repository{max-width:220px;min-width:120px}.modalhead,
 
 .world-activity{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.world-chip{font-size:12px;padding:5px 12px;border-radius:20px}.world-chip[data-zone="blocked"]{color:#ffce70}.world-chip[data-zone="done"]{color:#98e5ae}.world-chip[aria-pressed="true"]{outline:2px solid #e8c68b;background:#304b55}
 .world-crew-popover{position:absolute;right:12px;top:12px;width:min(300px,calc(100% - 24px));z-index:4;background:#142832f5;border:1px solid #bca16a;border-radius:10px;padding:12px;box-shadow:0 8px 24px #0006;color:#f3e4c3;overflow-wrap:anywhere}.world-crew-popover[hidden]{display:none}.world-crew-popover header{display:flex;align-items:center;justify-content:space-between;gap:8px}.world-crew-popover p{margin:8px 0}.world-popover-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.world-crew-popover small{color:#a9c3ca}
+
+.crew-skill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.crew-skill label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  font-size: 12px;
+  color: #b8c8c8;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.crew-skill label:last-child { flex-basis: 100%; }
+.crew-skill input, .crew-skill textarea { width: 100%; min-width: 0; }
+.crew-skill input { padding: 6px; height: 38px; }
+.crew-skill input::file-selector-button {
+  font: inherit;
+  color: #f1dfb4;
+  background: #36515a;
+  border: 1px solid #8e7954;
+  border-radius: 4px;
+  padding: 5px 9px;
+  margin-right: 8px;
+  cursor: pointer;
+}
+.crew-skill textarea { min-height: 90px; resize: vertical; }
+.crew-skill button { font-size: 12px; height: 38px; }
+
+#captainHistoryNotice {
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 9px 11px;
+  border: 1px solid #9f7f47;
+  border-radius: 7px;
+  background: #493c2d;
+  color: #f7dcb5;
+  font-size: 12px;
+  line-height: 1.45;
+}
+#captainHistoryNotice span { flex: 1 1 240px; }
+#captainHistorySettings { padding: 7px 10px; }

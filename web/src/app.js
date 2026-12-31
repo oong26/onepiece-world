@@ -210,7 +210,33 @@ function openCrewEditor(){
   const row=el('div',undefined,'crew-card');const top=el('div',undefined,'crew-heading');const icon=el('canvas');icon.width=36;icon.height=44;sprite(icon.getContext('2d'),i,2,5,2);const enabled=el('input');enabled.type='checkbox';enabled.checked=a.enabled;enabled.dataset.field='enabled';top.append(icon,field('Enable '+a.name,enabled));row.append(top);
   const grid=el('div',undefined,'crew-fields');for(const f of ['name','role','runtime','model','instructions']){
    const control=f==='runtime'?select(w.allowed,a[f]):f==='instructions'?el('textarea'):input(a[f]);control.value=a[f];control.dataset.field=f;grid.append(field(f[0].toUpperCase()+f.slice(1),control));if(f==='runtime')control.onchange=()=>{grid.querySelector('[data-field=model]').value='';};
-   }const skill=el('textarea');skill.dataset.field='skill';skill.value=a.skill||'';skill.maxLength=12000;skill.placeholder='Optional SKILL.md content';const upload=el('input');upload.type='file';upload.accept='.md,text/markdown';upload.onchange=async()=>{try{const f=upload.files[0];if(!f)return;if(f.size>48000)throw Error('Skill too large');const value=await f.text();if(value.length>12000||value.includes('\0'))throw Error('Invalid skill (maximum 12000 characters)');skill.value=value;}catch(e){$('crewError').textContent=e.message;}finally{upload.value='';}};const skillBox=el('div',undefined,'crew-skill');skillBox.append(field('Upload SKILL.md (saved locally with crew configuration)',upload),field('Skill content',skill),button('Remove skill',()=>{skill.value='';}));row.append(grid,skillBox);$('workers').append(row);
+  }
+  const skill=el('textarea');
+  skill.dataset.field='skill';
+  skill.value=a.skill||'';
+  skill.maxLength=12000;
+  skill.placeholder='Optional SKILL.md content';
+  const upload=el('input');
+  upload.type='file';
+  upload.accept='.md,text/markdown';
+  upload.onchange=async()=>{
+   try{
+    const f=upload.files[0];
+    if(!f)return;
+    if(f.size>48000)throw Error('Skill too large');
+    const value=await f.text();
+    if(value.length>12000||value.includes('\0'))throw Error('Invalid skill (maximum 12000 characters)');
+    skill.value=value;
+   }catch(e){$('crewError').textContent=e.message;}
+   finally{upload.value='';}
+  };
+  const skillBox=el('div',undefined,'crew-skill');
+  skillBox.append(
+   field('Upload SKILL.md (saved locally with crew configuration)',upload),
+   button('Remove skill',()=>{skill.value='';}),
+   field('Skill content',skill)
+  );
+  row.append(grid,skillBox);$('workers').append(row);
  });$('settings').showModal();
 };
 $('save').onclick=()=>{try{
@@ -232,7 +258,7 @@ $('attachFiles').onclick=()=>{pickerScope=key();$('chatFiles').click();};
 $('chatFiles').onchange=e=>{
  const k=key(),files=[...(fileDrafts.get(k)||[]),...e.target.files];e.target.value='';
  if(!activeAddress()||pickerScope!==k)return;
- if(files.length>5||files.reduce((n,f)=>n+f.size,0)>1000000){notice('Attach up to five files, 1 MB total.');return;}
+ if(files.length>5||files.reduce((n,f)=>n+f.size,0)>5_000_000){notice('Attach up to five files, 5 MB total.');return;}
  fileDrafts.set(k,files);renderAttachments();
 };
 async function encodeFiles(files){return Promise.all(files.map(async f=>{const bytes=new Uint8Array(await f.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));return {name:f.name,data:btoa(binary)};}));}
