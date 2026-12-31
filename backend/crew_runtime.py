@@ -5,9 +5,11 @@ from pathlib import Path
 import sys
 
 if __package__:
+    from .adapter_sdk import verify
     from .prompts import BASE
     from .runtimes import RUNTIMES, RunRequest
 else:
+    from adapter_sdk import verify
     from prompts import BASE
     from runtimes import RUNTIMES, RunRequest
 
@@ -22,7 +24,10 @@ def execute(folder):
     cfg = json.loads((folder / "input.json").read_text())
     member = cfg["member"]
     excluded=tuple(Path(path) for path in cfg.pop("excluded",[]))
-    adapter = RUNTIMES[member["runtime"]]
+    manifest = cfg.pop("adapterManifest", None)
+    adapter = verify(manifest) if manifest is not None else RUNTIMES[member["runtime"]]
+    if adapter.id != member["runtime"] or adapter.probe().get("worker") is not True:
+        raise ValueError("Worker integration unavailable")
     prompt = BASE + "\nReport the result, changes, tests and blockers.\n" + json.dumps(cfg, ensure_ascii=False)
     request = RunRequest(Path.cwd(), folder / "scratch", member["model"], prompt,
                          folder / "bridge.json", worker=True, private=folder.parent.parent, excluded=excluded)

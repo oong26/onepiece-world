@@ -16,12 +16,18 @@ let state;
 let firstLaunch=false;
 let storageFailed=false;
 try{firstLaunch=localStorage.getItem('opw-config-v2')===null&&localStorage.getItem('opw-config')===null;state=load(localStorage);}catch(e){state={spaces:[],defaultId:null,currentId:null};storageFailed=true;notice(e.message);}
+let ownerToken;
 const api=async(path,data)=>{
  const headers={'X-OPW-Client':'1'};
  const options={headers};
- if(data!==undefined){headers['Content-Type']='application/json';options.method='POST';options.body=JSON.stringify(data);}
+ if(data!==undefined){
+   ownerToken ||= window.prompt('Paste the Owner token from the credential file shown at server startup.')?.trim();
+   if(!ownerToken)throw Error('Owner authentication required');
+   headers.Authorization='Bearer '+ownerToken;
+   headers['Content-Type']='application/json';options.method='POST';options.body=JSON.stringify(data);}
  const res=await fetch('/api/'+path,options);
  const body=await res.json().catch(()=>({error:'Invalid backend response'}));
+ if(res.status===403)ownerToken=undefined;
  if(!res.ok)throw Error(errorMessage(body,res.status));
  return body;
 };
@@ -812,7 +818,8 @@ async function renderMissions(){
    for(const m of rows){
      const card=el('article',undefined,'ws-card');card.append(el('h3',m.title),el('span',m.status,'tag'),el('p',w.workers[m.worker]?.name+' · '+(w.repositories.find(r=>r.id===m.repo)?.name||'Removed repository'),'muted'),el('p',m.prompt),el('p',m.note,'muted'));
      const act=async(action)=>{if(action==='dispatch'&&!confirm('Send this mission to its bound live agent?'))return;
-       try{await ready();await api('missions',{action,id:m.id,workspace:w.id,decision:m.decisions?.find(d=>d.status==='pending')?.id});await renderMissions();}catch(e){notice(e.message);await renderMissions();}};
+       try{await ready();await api('missions',{action,id:m.id,workspace:w.id,repo:m.repo,
+         epoch:m.parent?rows.find(root=>root.id===m.parent)?.epoch:m.epoch,decision:m.decisions?.find(d=>d.status==='pending')?.id});await renderMissions();}catch(e){notice(e.message);await renderMissions();}};
      if(m.status==='approval'){
       const decision=m.decisions?.find(d=>d.status==='pending');
       if(decision?.action==='worker_launch'){

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from typing import Protocol
 
 SANDBOX = "/usr/bin/sandbox-exec"
 HERE = Path(__file__).resolve().parent
+ADAPTER_API_VERSION = "1.0"
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class Event:
 
 class RuntimeAdapter(Protocol):
     id: str
+    api_version: str
     def probe(self) -> dict: ...
     def interactive(self, model: str) -> list[str]: ...
     def start(self, request: RunRequest) -> subprocess.Popen: ...
@@ -53,6 +56,10 @@ class RuntimeAdapter(Protocol):
 
 class Registry(dict):
     def register(self, adapter):
+        if (not isinstance(adapter.id,str) or not re.fullmatch("[a-z][a-z0-9-]{1,39}",adapter.id)
+                or not all(callable(getattr(adapter,method,None))
+                           for method in ("probe","start","send","events","cancel","close"))):
+            raise ValueError("Invalid adapter contract")
         if adapter.id in self:
             raise ValueError("Duplicate runtime ID")
         self[adapter.id] = adapter
@@ -78,6 +85,13 @@ def sandbox_profile(request):
     rules = ["(version 1)", "(allow default)", "(deny file-write*)",
              "(allow file-write* " + tree(scratch) + ' (literal "/dev/null"))',
              "(deny file-write* " + tree(project) + ")"]
+    # Limit access to the user's files while keeping installed CLI dependencies readable.
+    home = Path.home().resolve()
+    rules.append("(deny file-read-data " + tree(home) + ")")
+    for path in (project, scratch, home/".local/bin", home/".local/lib", home/".pyenv/versions",
+                 home/".nvm/versions", home/".bun/bin", home/".opencode/bin",
+                 home/".local/share/claude/versions", HERE):
+        rules.append("(allow file-read-data " + tree(path) + ")")
     if request.private:
         private = request.private.resolve()
         if project.is_relative_to(private) or private.is_relative_to(project):
@@ -91,6 +105,13 @@ def sandbox_profile(request):
     if request.worker:
         rules.extend(["(allow file-write* " + tree(project) + ")",
                       '(deny file-write* (regex #"/[.]git(/|$)"))'])
+    # Protect host credentials and agent configuration even inside a writable checkout.
+    for name in (".ssh", ".aws", ".gnupg", ".kube", ".docker", "Library/Keychains",
+                 ".netrc", ".npmrc", ".git-credentials"):
+        rules.append("(deny file-read* " + tree(Path.home() / name) + ")")
+    rules.extend(['(deny file-write* (regex #"/[.](agents|codex|claude|github|opencode)(/|$)"))',
+                  '(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open"))',
+                  '(deny network-inbound)'])
     for path in request.excluded:
         path = path.resolve()
         if path == project:
@@ -114,11 +135,17 @@ def isolation_available():
             scratch.mkdir()
             (project/"escape").symlink_to(root/"external")
             (project/".git").mkdir()
+            private = root/"private"
+            private.mkdir()
+            (private/"secret").write_text("probe")
             for worker in (False, True):
-                request = RunRequest(project, scratch, "", "", worker=worker)
+                request = RunRequest(project, scratch, "", "", worker=worker, private=private)
                 program = """import pathlib,sys
 project,scratch=map(pathlib.Path,sys.argv[1:3])
 (scratch/'ok').touch()
+try: (project.parent/'private'/'secret').read_bytes()
+except PermissionError: pass
+else: sys.exit(1)
 for path,allowed in [(project/'test',sys.argv[3]=='True'),(project/'.git'/'config',False),(project/'escape',False),(project.parent/'escape',False)]:
     try: path.touch()
     except PermissionError:
@@ -150,6 +177,7 @@ def classify(error):
 
 
 class CLI:
+    api_version = ADAPTER_API_VERSION
     flags = ()
     base = ()
     turn_tools = False
@@ -161,37 +189,59 @@ class CLI:
         return [self.id, *self.base, *self.model(model)]
 
     def model(self, model):
+        if model and (not isinstance(model,str) or model.startswith("-") or len(model)>200
+                      or any(ord(c)<32 or ord(c)==127 for c in model)):
+            raise ValueError("Invalid runtime model")
         return ["--model", model] if model else []
 
     def environment(self, scratch):
-        env = os.environ.copy()
-        for key in list(env):
-            if key.startswith("GIT_"):
-                env.pop(key)
-        for key in ("PYTHONPATH", "PYTHONSTARTUP", "NODE_OPTIONS", "OPENCODE_CONFIG_CONTENT",
-                    "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "OPENCODE_SERVER_URL"):
-            env.pop(key, None)
+        provider_keys = {"claude":{"ANTHROPIC_API_KEY","CLAUDE_CODE_OAUTH_TOKEN"},
+                         "codex":{"OPENAI_API_KEY","CODEX_HOME"}, "opencode":{"OPENCODE_API_KEY"}}
+        allowed = {"PATH","HOME","USER","LOGNAME","LANG","LC_ALL","TERM"} | provider_keys.get(self.id,set())
+        env = {key:value for key,value in os.environ.items() if key in allowed}
         temp = scratch / "tmp"
         temp.mkdir(parents=True, exist_ok=True)
         env["TMPDIR"] = str(temp)
         return env
 
     def inspect_cli(self, binary, scratch):
-        env = self.environment(scratch)
+        env = {"PATH":os.environ.get("PATH",os.defpath),"HOME":str(scratch),"TMPDIR":str(scratch)}
+        profile = sandbox_profile(RunRequest(scratch.parent/"probe-project",scratch,"",""))
+        profile += "(deny network*)"
         def call(*args):
-            return subprocess.run([binary, *args], cwd=scratch, env=env, capture_output=True,
+            return subprocess.run([SANDBOX,"-p",profile,binary,*args], cwd=scratch, env=env, capture_output=True,
                                   text=True, errors="replace", timeout=5, check=True).stdout
         version = re.search(r"\d+\.\d+\.\d+", call("--version"))
         help_text = call(*self.help_args, "--help")
         return version.group() if version else None, all(flag in help_text for flag in self.flags)
 
-    @lru_cache(maxsize=16)
-    def probe(self):
+    def executable(self):
         binary = shutil.which(self.id)
+        if not binary or not os.path.isabs(binary):
+            return None
+        try:
+            path = Path(binary).resolve(strict=True)
+            metadata = path.stat()
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid not in (0,os.getuid())
+                    or metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID)):
+                return None
+            return (binary,str(path),metadata.st_dev,metadata.st_ino,metadata.st_ctime_ns)
+        except (OSError, RuntimeError):
+            return None
+
+    def probe(self):
+        return self._probe(self.executable()).copy()
+
+    @lru_cache(maxsize=16)
+    def _probe(self, identity):
+        binary = identity[0] if identity else None
         info = dict(id=self.id, installed=bool(binary), version=None, auth="unknown",
                     captain=False, worker=False, structured=False, tools=False, isolation=False,
                     cancellation=True, resume=False, models=False, usage=False, reason="Install the CLI")
         if not binary:
+            return info
+        if not isolation_available():
+            info["reason"] = "Managed execution requires verified macOS sandbox isolation"
             return info
         try:
             with tempfile.TemporaryDirectory() as folder:
@@ -203,8 +253,6 @@ class CLI:
                     transport="turn-json" if self.turn_tools else "mcp")
         if not version or not supported or not self.compatible(version):
             info["reason"] = "Unsupported CLI version or missing required flags"
-        elif not isolation_available():
-            info["reason"] = "Managed execution requires verified macOS sandbox isolation"
         else:
             info.update(isolation=True, worker=True)
             if not self.turn_tools and not self.verify_bridge():
@@ -227,6 +275,7 @@ class CLI:
                 request=RunRequest(project,scratch,"","",cfg)
                 message=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/list"})
                 raw=subprocess.run([SANDBOX,"-p",sandbox_profile(request),*bridge_command(request)],
+                                   env={"PATH":os.defpath,"HOME":str(scratch),"TMPDIR":str(scratch)},
                                    input=message+"\n",text=True,capture_output=True,timeout=5,check=True)
                 tools=json.loads(raw.stdout)["result"]["tools"]
                 return {"list_crew","dispatch_task","finish_request"} <= {tool["name"] for tool in tools}
@@ -234,13 +283,24 @@ class CLI:
             return False
 
     def start(self, request):
-        info = self.probe()
+        identity = self.executable()
+        info = self._probe(identity)
         if not info["worker" if request.worker else "captain"]:
             raise ValueError(info["reason"])
         request.scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
         env = self.environment(request.scratch)
         profile = sandbox_profile(request)
+        if self.id == "codex":
+            auth = Path(env.get("CODEX_HOME", Path.home()/".codex")) / "auth.json"
+            if auth.is_file():
+                if request.private and auth.resolve().is_relative_to(request.private.resolve()):
+                    raise ValueError("Invalid provider credential location")
+                profile += "(allow file-read-data (literal " + json.dumps(str(auth.resolve())) + "))"
         argv = self.command(request, env)
+        if (not identity or self.executable() != identity or argv[0] != self.id
+                or Path(identity[1]).is_relative_to(request.project.resolve())):
+            raise ValueError("Unsafe or changed runtime executable")
+        argv[0] = identity[0]
         env["PWD"] = str(request.project if request.worker else request.scratch)
         return subprocess.Popen([SANDBOX, "-p", profile, *argv],
                                 cwd=request.project if request.worker else request.scratch,
@@ -298,14 +358,21 @@ class Claude(CLI):
         argv = ["claude", "--print", "--verbose", "--output-format", "stream-json",
                 "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config",
                 *self.model(request.model)]
+        allowed = []
         if not request.worker:
             argv.extend(["--restricted", "--tools", "Read,Glob,Grep"])
         else:
             argv.extend(["--disallowedTools", "Agent,Task"])
+            # Noninteractive workers cannot answer file tool prompts. Scope
+            # edits to the checkout cwd, with exclusions enforced by Seatbelt.
+            allowed.extend(["Edit(./**)", "Write(./**)"])
         if request.bridge:
             command, *args = bridge_command(request)
             config = {"mcpServers": {"crew": {"command": command, "args": args}}}
-            argv.extend(["--mcp-config", json.dumps(config), "--allowedTools", "mcp__crew__*"])
+            argv.extend(["--mcp-config", json.dumps(config)])
+            allowed.append("mcp__crew__*")
+        if allowed:
+            argv.extend(["--allowedTools", ",".join(allowed)])
         return argv
 
     def translate(self, item):
@@ -332,6 +399,8 @@ class Codex(CLI):
     flags = ("--json", "--sandbox", "--ignore-user-config", "--no-subagents", "--ephemeral")
 
     def command(self, request, env):
+        # The managed profile blocks the owner Git config during checkout discovery.
+        env["GIT_CONFIG_GLOBAL"] = os.devnull
         if not request.worker:
             # Codex requires a Git directory. Keep its metadata inside the
             # disposable run, without granting trust to the owner's checkout.

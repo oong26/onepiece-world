@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict');
+const handleDialogs = require('./browser.cjs').ownerPrompt();
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
@@ -7,7 +8,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   page.on('pageerror',e=>errors.push(e.message));
   const keys=[];
   page.on('request',req=>{if(req.method()==='POST'&&req.url().endsWith('/api/session')){const q=req.postDataJSON();if(q.action==='key')keys.push(q);}});
-  await page.goto(process.env.TEST_URL||'http://127.0.0.1:8080/#/world');
+  handleDialogs(page);
+  await page.goto(new URL('/#/world', process.env.TEST_URL).href);
   await page.waitForSelector('#world',{state:'visible'});
   await page.click('#openDialogue');
   await page.waitForSelector('#terminalControls',{state:'visible'});

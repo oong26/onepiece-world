@@ -1,10 +1,31 @@
 const assert=require('node:assert/strict');
+// Supply TEST_URL and TEST_OWNER_TOKEN from the same disposable server.
+function ownerPrompt() {
+ const target = new URL(process.env.TEST_URL || 'about:blank');
+ assert.ok(target.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname),
+           'Set TEST_URL to a disposable loopback server');
+ const token = process.env.TEST_OWNER_TOKEN?.trim();
+ delete process.env.TEST_OWNER_TOKEN;
+ assert.ok(token, 'Set TEST_OWNER_TOKEN from the disposable server');
+ return page => page.on('dialog', dialog => {
+  if (dialog.type() === 'prompt' && new URL(page.url()).origin === target.origin &&
+      dialog.message() === 'Paste the Owner token from the credential file shown at server startup.') {
+   return dialog.accept(token);
+  }
+  return dialog.dismiss();
+ });
+}
+module.exports = {ownerPrompt};
+
+if (require.main === module) {
+const handleDialogs = ownerPrompt();
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
  try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(process.env.TEST_URL||'http://127.0.0.1:8080');
+ handleDialogs(page);
+ await page.goto(process.env.TEST_URL);
  await page.waitForFunction(()=>document.querySelector('#workspace')?.options.length>0);
  await page.evaluate(()=>location.hash='/world');await page.waitForSelector('#world',{state:'visible'});
  await page.waitForFunction(()=>document.querySelectorAll('#roster button').length===10);
@@ -29,3 +50,4 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  assert.deepEqual(errors,[]);console.log('Browser integration passed: world, workspace migration/save, missions, reload, dialogue.');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
+}

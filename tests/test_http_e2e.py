@@ -17,7 +17,7 @@ class E2E(unittest.TestCase):
             t=threading.Thread(target=server.serve_forever,daemon=True);t.start();origin=f"http://127.0.0.1:{port}"
             def api(route,body=None):
                 headers={"X-OPW-Client":"1"}
-                if body is not None:headers.update({"Origin":origin,"Content-Type":"application/json"})
+                if body is not None:headers.update({"Authorization":"Bearer "+app.owner_token,"Origin":origin,"Content-Type":"application/json"})
                 req=urllib.request.Request(origin+"/api/"+route,headers=headers,data=json.dumps(body).encode() if body is not None else None)
                 with urllib.request.urlopen(req) as res:return json.load(res)
             try:

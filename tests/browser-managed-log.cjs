@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict');
+const handleDialogs = require('./browser.cjs').ownerPrompt();
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
@@ -6,7 +7,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[],terminalRequests=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(r.url().endsWith('/api/terminal'))terminalRequests.push(r.postDataJSON());});
-  await page.goto(process.env.TEST_URL||'http://127.0.0.1:18785/#/world');
+  handleDialogs(page);
+  await page.goto(new URL('/#/world', process.env.TEST_URL).href);
   await page.click('#openDialogue');
   await page.waitForFunction(()=>document.querySelector('#conversationPicker').value==='t1');
   assert.equal(await page.locator('#terminalMode').innerText(),'Live terminal');

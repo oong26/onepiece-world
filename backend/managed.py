@@ -21,6 +21,9 @@ class Managed:
         self.attachments = {}
         # A vanished process never implies successful delivery or permission to retry.
         with self.store.db() as db:
+            db.execute("""INSERT INTO captain_audit(mission,address,epoch,action)
+                SELECT mission,source,epoch,'interrupted:'||id FROM transfers WHERE status='preparing'""")
+            db.execute("UPDATE transfers SET status='interrupted' WHERE status='preparing'")
             db.execute("""UPDATE missions SET status='uncertain',note='Interrupted Captain turn. Inspect results before proceeding.'
                           WHERE kind='request' AND status NOT IN ('completed','failed','canceled','uncertain')
                           AND address IN (SELECT address FROM managed_sessions)
@@ -48,7 +51,7 @@ class Managed:
                           VALUES(?,?,?,?,?,strftime('%s','now'),?,?)""",
                        (addr, *key, title, member["runtime"], member["model"]))
             db.execute("INSERT INTO managed_sessions VALUES(?,?,?)", (addr, directory, json.dumps(member)))
-            db.execute("INSERT INTO captain_sessions VALUES(?,?,?,?,?)",
+            db.execute("INSERT INTO captain_sessions(token_hash,address,workspace,repo,fingerprint) VALUES(?,?,?,?,?)",
                        ("inactive-"+addr, addr, *key[:2], fingerprint(member)))
             db.execute("""INSERT INTO bindings VALUES(?,?,?,?) ON CONFLICT(workspace,repo,worker)
                           DO UPDATE SET address=excluded.address""", (*key, addr))
@@ -82,21 +85,48 @@ class Managed:
         adapter = self.crew.adapters[runtime]
         if addr in self.running:
             raise ValueError("Wait for the current Captain turn")
+        from .handover import audit, frozen, snapshot
         run = uuid.uuid4().hex
         folder = self.crew.folder(run)
-        folder.mkdir(parents=True, mode=0o700)
-        cfg, digest = self.crew.bridge_config(folder=folder)
-        token = json.loads(cfg.read_text())["token"]
-        with self.store.db() as db:
-            db.execute("UPDATE captain_sessions SET token_hash=? WHERE address=?", (digest, addr))
+
+        def authorized(db):
+            current = self.store.mission(mission)
+            credential = self.crew.session(addr)
+            if (self.turns.get(addr) != run or not current or not credential
+                    or current["address"] != addr or current["epoch"] != parent["epoch"]
+                    or credential["token_hash"] != digest or frozen(db,mission)):
+                return False
+            try:
+                self.crew.validate_captain(current)
+            except ValueError:
+                return False
+            return True
+
         def record(kind, body="", identity=None):
-            self.store.event(addr, run, mission, runtime, kind, identity or kind, body)
-        if owner is not None:
-            record("owner", owner)
-        record("started")
+            with self.store.atomic() as db:
+                if kind not in ("owner","started") and not authorized(db):
+                    raise ValueError("Captain turn no longer authorized")
+                self.store.event(addr, run, mission, runtime, kind, identity or kind, body)
+
+        with self.store.atomic() as db:
+            parent = self.store.mission(mission)
+            if (not parent or parent["address"] != addr or frozen(db, mission)
+                    or parent["status"] in ("completed","failed","canceled","uncertain")):
+                raise ValueError("Captain authority suspended or changed")
+            self.crew.validate_captain(parent)
+            replay = snapshot(self.crew,parent) if parent["epoch"] > 1 else ""
+            folder.mkdir(parents=True, mode=0o700)
+            cfg, digest = self.crew.bridge_config(folder=folder)
+            token = json.loads(cfg.read_text())["token"]
+            if not db.execute("UPDATE captain_sessions SET token_hash=? WHERE address=?",
+                              (digest, addr)).rowcount:
+                raise ValueError("Missing Captain session")
+            audit(db,parent,"turn_started")
+            if owner is not None:
+                record("owner", owner)
+            record("started")
         # Each turn gets a fresh process and a single-use capability. Rebuild context
         # from the authoritative mission instead of resuming an opaque provider session.
-        parent = self.store.mission(mission)
         history = self.crew.rows("""SELECT kind,body FROM runtime_events WHERE address=? AND mission=?
                                   AND kind IN ('owner','message') ORDER BY seq DESC LIMIT 12""", (addr, mission))
         context = json.dumps({"project":session["directory"], "mission":mission, "request":parent["prompt"],
@@ -115,7 +145,7 @@ class Managed:
                             "Your working directory is scratch, not the project. Use read_project_file "
                             "and read_attachment as appropriate. Tool schemas: "+json.dumps(FIELDS))
         request = RunRequest(Path(session["directory"]), folder/"scratch", member["model"],
-                             POLICY+"\n"+instructions+" Project is read-only.\n"+context+"\n"+prompt
+                             POLICY+"\n"+instructions+" Project is read-only.\n"+context+"\n"+replay+"\n"+prompt
                              + attachment_text_context(attachments),
                              None if turn_tools else cfg, private=self.store.path.parent, excluded=excluded)
         self.issues.pop(addr, None)
@@ -129,12 +159,12 @@ class Managed:
             try:
                 prompt_text=request.prompt
                 for step in range(12):
-                    handle = adapter.start(request)
-                    with self.crew.app.lock:
-                        if self.turns.get(addr) != run:
+                    with self.crew.app.lock, self.store.atomic() as db:
+                        if not authorized(db):
                             return
+                        handle = adapter.start(request)
                         self.running[addr] = handle
-                    adapter.send(handle, prompt_text)
+                        adapter.send(handle, prompt_text)
                     complete = False
                     parts={}
                     for event in adapter.events(handle):
@@ -189,15 +219,21 @@ class Managed:
                         adapter.close(handle)
                     except Exception:
                         outcome,error="error","Runtime cleanup failed"
-                with self.crew.app.lock:
+                with self.crew.app.lock, self.store.atomic() as db:
                     if self.turns.get(addr) == run:
+                        current = self.store.mission(mission)
+                        if not authorized(db):
+                            self.turns.pop(addr)
+                            self.attachments.pop(addr,None)
+                            self.running.pop(addr)
+                            shutil.rmtree(folder, ignore_errors=True)
+                            return
+                        audit(db,current,"turn_"+outcome)
                         if error:
                             self.issues[addr] = error
-                            current = self.store.mission(mission)
                             if current and current["status"] not in ("failed","completed","canceled","approval"):
                                 self.store.transition(mission, current["status"], "uncertain", error)
                         else:
-                            current=self.store.mission(mission)
                             if current and current["status"]=="coordinating" and not self.crew.rows("SELECT id FROM missions WHERE parent=?", (mission,)):
                                 # A normal process exit is not proof of mission completion.
                                 # Allow the owner to clarify instead of locking Dialogue.
@@ -235,11 +271,23 @@ class Managed:
     def cancel(self, addr, mission):
         if addr not in self.running:
             return
+        with self.crew.app.lock, self.store.atomic() as db:
+            root = self.store.mission(mission)
+            if not root or root["address"] != addr:
+                raise ValueError("Stale Captain cancellation")
+            self.crew.check_item(db,root,None,"cancel")
+            run_id = self.turns.get(addr)
+            if not db.execute("""SELECT 1 FROM runtime_events WHERE run=? AND address=?
+                                  AND mission=? AND kind='started'""",(run_id,addr,mission)).fetchone():
+                raise ValueError("Captain turn outside mission")
+            self._stop(addr, mission, run_id)
+
+    def _stop(self, addr, mission, run_id):
         handle = self.running.pop(addr)
         self.turns.pop(addr)
         self.attachments.pop(addr,None)
         self.revoke(addr)
         if handle:
             self.crew.adapters[self.get(addr)["member"]["runtime"]].cancel(handle)
-        run = self.crew.rows("SELECT run,runtime FROM runtime_events WHERE address=? ORDER BY seq DESC LIMIT 1", (addr,))[0]
+        run = self.crew.rows("SELECT run,runtime FROM runtime_events WHERE address=? AND run=? LIMIT 1", (addr,run_id))[0]
         self.store.event(addr, run["run"], mission, run["runtime"], "canceled", "canceled", "")

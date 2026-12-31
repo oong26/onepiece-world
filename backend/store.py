@@ -7,9 +7,19 @@ class Store:
         self.path=Path(path)
         self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.lock=threading.RLock()
+        self.local=threading.local()
         with self.db() as db:
             version=db.execute("PRAGMA user_version").fetchone()[0]
-            if version>1:raise Conflict("Database requires a newer Onepiece World version")
+            if version>2:raise Conflict("Database requires a newer Onepiece World version")
+            if version == 1:
+                # Never overwrite a previous recovery point, including on migration retry.
+                dest = self.path.with_name(self.path.name+".v1-"+uuid.uuid4().hex+".bak")
+                os.close(os.open(dest,os.O_CREAT | os.O_EXCL | os.O_WRONLY,0o600))
+                with sqlite3.connect(dest) as target:
+                    db.backup(target)
+                    if (target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                            or target.execute("PRAGMA user_version").fetchone()[0] != 1):
+                        raise Conflict("Unable to verify v1 recovery copy")
             migrate=db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='conversations'").fetchone() is None
             db.executescript("""
             CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, body TEXT NOT NULL);
@@ -80,9 +90,47 @@ class Store:
                                    ("decisions",{"id","mission","action","scope","status","created","resolved"})):
                 if not required.issubset(row[1] for row in db.execute("PRAGMA table_info("+table+")")):
                     raise Conflict("Invalid database schema: "+table)
+            if version < 2:
+                from .handover import migrate
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
+                if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+                    migrate(db)
+            # Repair the deletion trigger in existing v2 databases.
+            trigger = db.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='forget_transfer'").fetchone()
+            if trigger and "captain_audit" in trigger[0]:
+                if not db.in_transaction:
+                    db.execute("BEGIN IMMEDIATE")
+                db.execute("DROP TRIGGER forget_transfer")
+                db.execute("""CREATE TRIGGER forget_transfer AFTER DELETE ON missions BEGIN
+                    DELETE FROM transfers WHERE mission=old.id;
+                END""")
         os.chmod(self.path,0o600)
+
+    @contextmanager
+    def atomic(self):
+        # Reuse the writer for nested dispatcher reads and writes on this thread.
+        with self.lock, self.db() as db:
+            if db.in_transaction:
+                yield db
+                return
+            db.execute("BEGIN IMMEDIATE")
+            self.local.writer=db
+            try:
+                yield db
+            finally:
+                del self.local.writer
+
     @contextmanager
     def db(self):
+        writer=getattr(self.local,"writer",None)
+        if writer is not None:
+            factory=writer.row_factory
+            try:
+                yield writer
+            finally:
+                writer.row_factory=factory
+            return
         db=sqlite3.connect(self.path,timeout=10)
         try:
             db.execute("PRAGMA foreign_keys=ON")
@@ -100,6 +148,11 @@ class Store:
             # Remove credentials-free mapping records when their workspace/repo
             # disappears; never end an existing terminal automatically.
             existing={w["id"]:w for w in config["spaces"]}
+            for wid,runtime in db.execute("""SELECT m.workspace,c.runtime FROM missions m JOIN conversations c
+                    ON c.address=m.address WHERE m.kind='request' AND m.status NOT IN
+                    ('completed','failed','canceled') AND c.runtime IN (SELECT id FROM adapters)"""):
+                if runtime not in existing.get(wid,{}).get("allowed",[]):
+                    raise Conflict("Finish active custom Captain missions before changing runtime policy.")
             for wid,rid,worker in db.execute("SELECT workspace,repo,worker FROM bindings").fetchall():
                 w=existing.get(wid)
                 if not w or not any(r["id"]==rid for r in w["repositories"]):
@@ -173,6 +226,13 @@ class Store:
             for decision in db.execute("""SELECT d.* FROM decisions d JOIN missions m ON m.id=d.mission
                                         WHERE m.workspace=? ORDER BY d.created,d.rowid""",(workspace,)):
                 missions[decision["mission"]].setdefault("decisions",[]).append(dict(decision))
+            for row in db.execute("""SELECT t.id,t.mission,t.source,t.address,t.status,t.epoch,t.created,
+                    t.target FROM transfers t JOIN missions m ON m.id=t.mission
+                    WHERE m.workspace=? ORDER BY t.rowid""",(workspace,)):
+                item = dict(row)
+                target = json.loads(item.pop("target"))
+                item.update(runtime=target["runtime"],model=target["model"])
+                missions[row["mission"]].setdefault("transfers",[]).append(item)
             return list(missions.values())
     def create_mission(self,key,title,prompt):
         id=uuid.uuid4().hex

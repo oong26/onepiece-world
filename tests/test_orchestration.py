@@ -85,6 +85,7 @@ class DispatcherTests(unittest.TestCase):
         self.store.put(cfg, 2)
         self.app.session({**self.scope,"action":"send","prompt":"New task"})
         self.assertIsNotNone(self.app.crew.active(self.addr))
+        self.register_turn()
         self.assertEqual(self.call("dispatch_task", **self.data)["status"], "dispatching")
 
     def test_decision_scope_and_revision(self):
@@ -230,6 +231,9 @@ class DispatcherTests(unittest.TestCase):
             self.assertEqual(mcp_call("accept_result",{"id":task["id"]})["status"],"completed")
             self.assertEqual(mcp_call("finish_request",{"report":"Reviewed"})["status"],"completed")
             self.app.session({**self.scope,"action":"send","prompt":"Clarify the next step"})
+            mcp_call("request_input",{"question":"Stale turn?"},failed=True)
+            self.register_turn()
+            cfg.write_text(json.dumps({"url":f"http://127.0.0.1:{http.server_port}/api/crew","token":self.token}))
             self.assertEqual(mcp_call("request_input",{"question":"Which scope?"})["status"],"needs_input")
             mcp_call("dispatch_task",self.data,failed=True)
             self.app.session({**self.scope,"action":"send","prompt":"Scope confirmed"})

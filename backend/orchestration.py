@@ -61,7 +61,8 @@ class Crew:
         self.store = app.store
         self.port = None
         self.root = self.store.path.parent.resolve() / "crew-runs"
-        self.adapters = RUNTIMES
+        from .adapter_sdk import Catalog
+        self.adapters = Catalog(self.store)
         self.managed = Managed(self)
 
     def rows(self, sql, args=()):
@@ -93,11 +94,56 @@ class Crew:
         rows = self.rows("SELECT * FROM missions WHERE kind='request' AND address=? AND status NOT IN ('completed','failed','canceled')", (addr,))
         return rows[0] if rows else None
 
-    def request(self, key, addr, member, prompt):
+    def validate_captain(self, root):
+        addr = root["address"]
         session = self.session(addr)
-        if not session or key[2] != CAPTAIN or (session["workspace"], session["repo"]) != key[:2]:
+        managed = self.managed.get(addr)
+        key = root["workspace"], root["repo"], CAPTAIN
+        if (root["kind"] != "request" or root["worker"] != CAPTAIN or not session or not managed
+                or (session["workspace"],session["repo"]) != key[:2]
+                or session["fingerprint"] != fingerprint(managed["member"])
+                or not self.store.owns(key,addr)):
+            raise ValueError("Invalid or legacy Captain session")
+        if addr in self.managed.running and session["token_hash"].startswith("inactive-"):
+            raise ValueError("Revoked Captain turn")
+        if not session["token_hash"].startswith("inactive-") and (
+                session["grant_mission"],session["grant_epoch"]) != (root["id"],root["epoch"]):
+            raise ValueError("Stale Captain grant")
+
+    def check_item(self, db, item, q, action):
+        from .handover import audit, frozen
+        current = self.store.mission(item["id"])
+        if not current or any(item.get(k) != v for k,v in current.items()):
+            raise ValueError("Mission changed")
+        root = self.store.mission(item["parent"]) if item["kind"] == "assignment" else item
+        if (not root or (root["workspace"],root["repo"]) != (item["workspace"],item["repo"])
+                or frozen(db,root["id"])):
+            raise ValueError("Mission scope changed or suspended")
+        self.validate_captain(root)
+        if q is not None:
+            epoch = q.get("epoch",1)
+            if (type(epoch) is not int or epoch != root["epoch"] or q.get("workspace") != root["workspace"]
+                    or q.get("source",root["address"]) != root["address"]
+                    or q.get("repo",root["repo"]) != root["repo"] or q.get("id") != item["id"]):
+                raise ValueError("Stale or incorrect mission scope")
+            audit(db,root,"owner_"+action)
+        return root
+
+    def request(self, key, addr, member, prompt):
+        with self.store.atomic():
+            return self._request(key, addr, member, prompt)
+
+    def _request(self, key, addr, member, prompt):
+        session = self.session(addr)
+        if not self.managed.get(addr) or not self.store.owns(key,addr) or not session or key[2] != CAPTAIN or (session["workspace"], session["repo"]) != key[:2]:
             raise ValueError("This Captain session has no verified dispatcher. Create a managed Captain conversation.")
         pending = self.active(addr)
+        if pending:
+            self.validate_captain(pending)
+            from .handover import frozen
+            with self.store.db() as db:
+                if frozen(db,pending["id"]):
+                    raise ValueError("Handover in progress")
         if not self.app.workspace(key[0]).get("persistHistory"):
             raise ValueError("Enable workspace history to persist Captain requests and results.")
         if session["fingerprint"] != fingerprint(member):
@@ -108,7 +154,12 @@ class Crew:
             # finish_request. Never retry uncertain delivery or skip approvals.
             children=self.rows("SELECT id FROM missions WHERE parent=?", (pending["id"],))
             last=self.rows("SELECT kind FROM runtime_events WHERE address=? AND mission=? AND kind IN ('started','completed','error','canceled') ORDER BY seq DESC LIMIT 1",(addr,pending["id"]))
+            if pending["epoch"] > 1 and state in ("coordinating","waiting","reviewing"):
+                return pending["id"]
             if state=="needs_input" or (state=="coordinating" and not children and last and last[0]["kind"]=="completed"):
+                from .handover import audit
+                with self.store.db() as db:
+                    audit(db,pending,"owner_input")
                 self.store.transition(pending["id"],state,"coordinating","Owner supplied additional input.")
                 return pending["id"]
         if pending:
@@ -181,76 +232,89 @@ class Crew:
             raise ValueError("Invalid or legacy Captain capability")
         if not isinstance(action,str) or not isinstance(args,dict) or action not in FIELDS or set(args)-set(FIELDS[action]):
             raise ValueError("Unsupported dispatcher operation or argument")
-        session = rows[0]
-        key, _, directory = self.app.context({**session, "worker": CAPTAIN})
-        self.app.bound(key, directory, session["address"])
-        root = self.active(session["address"])
-        if action == "list_crew":
-            return self.registry(session)
-        if not root:
-            raise ValueError("Submit an owner request through Captain dialogue first (detach Live terminal; enable workspace history in Workspace settings)")
-        if action == "read_project_file":
-            return read_scoped_text(directory,field(args,"path",4096),
-                                    (*self.excluded_projects(directory), self.store.path.parent))
-        if action == "read_attachment":
-            return self.managed.read_attachment(session["address"],field(args,"path",4096))
-        children = self.rows("SELECT * FROM missions WHERE parent=? ORDER BY created,rowid", (root["id"],))
-        if root["status"] in ("uncertain","needs_input") and action not in ("get_task_status","get_task_result"):
-            raise ValueError("Wait for the owner to resolve the pending request")
-        if action == "request_owner_approval" and root["status"]!="approval":
-            question=field(args,"question",4000)
-            identifier=uuid.uuid4().hex
-            with self.store.db() as db:
-                db.execute("INSERT INTO decisions VALUES(?,?,?,?,'pending',?,NULL)",
-                           (identifier,root["id"],"owner_decision",question,int(time.time())))
-                db.execute("UPDATE missions SET status='approval',note=? WHERE id=?",(question,root["id"]))
-            return {"id":identifier,"status":"approval"}
-        if root["status"]=="approval" and action not in ("get_task_status","get_task_result"):
-            raise ValueError("Waiting for an owner decision")
-        if action == "dispatch_task":
-            return self.dispatch(root, children, args)
-        if action == "request_input":
-            self.store.transition(root["id"],root["status"],"needs_input",field(args,"question",4000))
-            return {"status":"needs_input"}
-        if action == "get_task_status":
-            return [{k: c[k] for k in ("id","title","worker","status","depends","attempt","address")} for c in children]
-        if action == "finish_request":
-            if any(c["status"] not in FINAL for c in children):
-                raise ValueError("Required assignments still need execution or review")
-            report = redact_report(field(args,"report",16000))
-            state = "failed" if any(c["status"] == "failed" for c in children) else "completed"
-            self.store.transition(root["id"], root["status"], state, report)
-            return {"status":state}
-        item = next((c for c in children if c["id"] == args.get("id")), None)
-        if not item:
-            raise ValueError("Assignment outside this request")
-        if action in ("retry_task","reject_result"):
-            return self.retry(item,args,revision=action=="reject_result")
-        if action == "send_crew_message":
-            if item["status"] not in FINAL:
-                raise ValueError("Review or resolve the previous attempt first")
-            return self.dispatch(root,children,{"worker":item["worker"],"criteria":item["criteria"],
-                "title":("Follow-up: "+item["title"])[:150],"requirements":field(args,"requirements",16000),
-                "key":field(args,"key",100),"depends":[]})
-        if action == "get_task_result":
-            return {k:item[k] for k in ("id","status","note","criteria","address")}
-        if action == "accept_result" and item["status"] == "completed":
-            return {"id":item["id"],"status":"completed"}
-        if action == "accept_result" and item["status"] == "review":
-            with self.store.db() as db:
-                db.execute("INSERT INTO decisions VALUES(?,?,?,?,'accepted',?,?)",
-                           (uuid.uuid4().hex,item["id"],"review",item["note"],int(time.time()),int(time.time())))
-                db.execute("UPDATE missions SET status='completed' WHERE id=? AND status='review'",(item["id"],))
-        elif action == "cancel_task" and item["status"] in ("approval","queued","blocked"):
-            return self.cancel(item)
-        else:
-            raise ValueError("Unsupported operation for current assignment state")
-        return {"id":item["id"],"status":self.store.mission(item["id"])["status"]}
+        with self.app.lock, self.store.atomic() as db:
+            session = self.session(rows[0]["address"])
+            if not session or session["token_hash"] != digest:
+                raise ValueError("Stale Captain session")
+            root = self.active(session["address"])
+            if root:
+                from .handover import fence
+                self.validate_captain(root)
+                fence(db, root, session, action)
+            runtime = self.managed.get(session["address"])["member"]["runtime"]
+            permissions = getattr(self.adapters[runtime],"permissions",None)
+            if isinstance(permissions,frozenset) and action not in permissions:
+                raise ValueError("Tool outside adapter permissions")
+            key, _, directory = self.app.context({**session, "worker": CAPTAIN})
+            self.app.bound(key, directory, session["address"])
+            if action == "list_crew":
+                return self.registry(session)
+            if not root:
+                raise ValueError("Submit an owner request through Captain dialogue first (detach Live terminal; enable workspace history in Workspace settings)")
+            if action == "read_project_file":
+                return read_scoped_text(directory,field(args,"path",4096),
+                                        (*self.excluded_projects(directory), self.store.path.parent))
+            if action == "read_attachment":
+                return self.managed.read_attachment(session["address"],field(args,"path",4096))
+            children = self.rows("SELECT * FROM missions WHERE parent=? ORDER BY created,rowid", (root["id"],))
+            if any((child["workspace"],child["repo"],child["kind"]) !=
+                   (root["workspace"],root["repo"],"assignment") for child in children):
+                raise ValueError("Assignment outside mission scope")
+            if root["status"] in ("uncertain","needs_input") and action not in ("get_task_status","get_task_result"):
+                raise ValueError("Wait for the owner to resolve the pending request")
+            if action == "request_owner_approval" and root["status"]!="approval":
+                question=field(args,"question",4000)
+                identifier=uuid.uuid4().hex
+                with self.store.db() as db:
+                    db.execute("INSERT INTO decisions VALUES(?,?,?,?,'pending',?,NULL)",
+                               (identifier,root["id"],"owner_decision",question,int(time.time())))
+                    db.execute("UPDATE missions SET status='approval',note=? WHERE id=?",(question,root["id"]))
+                return {"id":identifier,"status":"approval"}
+            if root["status"]=="approval" and action not in ("get_task_status","get_task_result"):
+                raise ValueError("Waiting for an owner decision")
+            if action == "dispatch_task":
+                return self._dispatch(root, children, args)
+            if action == "request_input":
+                self.store.transition(root["id"],root["status"],"needs_input",field(args,"question",4000))
+                return {"status":"needs_input"}
+            if action == "get_task_status":
+                return [{k: c[k] for k in ("id","title","worker","status","depends","attempt","address")} for c in children]
+            if action == "finish_request":
+                if any(c["status"] not in FINAL for c in children):
+                    raise ValueError("Required assignments still need execution or review")
+                report = redact_report(field(args,"report",16000))
+                state = "failed" if any(c["status"] == "failed" for c in children) else "completed"
+                self.store.transition(root["id"], root["status"], state, report)
+                return {"status":state}
+            item = next((c for c in children if c["id"] == args.get("id")), None)
+            if not item:
+                raise ValueError("Assignment outside this request")
+            if action in ("retry_task","reject_result"):
+                return self._retry(item,args,revision=action=="reject_result")
+            if action == "send_crew_message":
+                if item["status"] not in FINAL:
+                    raise ValueError("Review or resolve the previous attempt first")
+                return self._dispatch(root,children,{"worker":item["worker"],"criteria":item["criteria"],
+                    "title":("Follow-up: "+item["title"])[:150],"requirements":field(args,"requirements",16000),
+                    "key":field(args,"key",100),"depends":[]})
+            if action == "get_task_result":
+                return {k:item[k] for k in ("id","status","note","criteria","address")}
+            if action == "accept_result" and item["status"] == "completed":
+                return {"id":item["id"],"status":"completed"}
+            if action == "accept_result" and item["status"] == "review":
+                with self.store.db() as db:
+                    db.execute("INSERT INTO decisions VALUES(?,?,?,?,'accepted',?,?)",
+                               (uuid.uuid4().hex,item["id"],"review",item["note"],int(time.time()),int(time.time())))
+                    db.execute("UPDATE missions SET status='completed' WHERE id=? AND status='review'",(item["id"],))
+            elif action == "cancel_task" and item["status"] in ("approval","queued","blocked"):
+                return self._cancel(item)
+            else:
+                raise ValueError("Unsupported operation for current assignment state")
+            return {"id":item["id"],"status":self.store.mission(item["id"])["status"]}
 
-    def retry(self,item,args,revision=False):
+    def _retry(self,item,args,revision=False):
         retry_key=field(args,"key",100)
-        with self.store.db() as db:
-            db.execute("BEGIN IMMEDIATE")
+        with self.store.atomic() as db:
             repeated=db.execute("SELECT 1 FROM mission_retries WHERE mission=? AND request_key=?",(item["id"],retry_key)).fetchone()
             if not repeated:
                 expected="review" if revision else "failed"
@@ -271,7 +335,7 @@ class Crew:
         result=self.store.mission(item["id"])
         return {k:result[k] for k in ("id","status","attempt","address")}
 
-    def dispatch(self, root, children, args):
+    def _dispatch(self, root, children, args):
         worker = args.get("worker")
         title, prompt, criteria, request_key = [field(args,k,n) for k,n in (
             ("title",150),("requirements",16000),("criteria",4000),("key",100))]
@@ -305,18 +369,32 @@ class Crew:
                    (uuid.uuid4().hex,item["id"],"worker_launch",scope,int(time.time())))
 
     def decide(self,item,action,q):
+        with self.app.lock, self.store.atomic() as db:
+            self.check_item(db,item,q,action)
+            state, kind, scope = self._decide(item,action,q)
+        if action=="reconcile":
+            return {"status":"needs_input"}
+        if state=="queued":self.advance(self.store.mission(item["id"]))
+        if kind=="owner_decision":
+            try:
+                self.managed.send(item["address"],item["id"],"Owner decision: "+action+" · "+scope)
+            except (OSError,ValueError):
+                self.store.transition(item["id"],state,"uncertain","Decision recorded. Delivery unconfirmed.")
+                raise
+        return {"status":self.store.mission(item["id"])["status"]}
+
+    def _decide(self,item,action,q):
         if q.get("workspace")!=item["workspace"]:
             raise ValueError("Decision outside workspace")
         if action=="reconcile":
             if item["status"]!="uncertain" or item["kind"]!="request" or item["address"] in self.managed.running:
                 raise ValueError("Only interrupted Captain requests can be reconciled")
             self.store.transition(item["id"],"uncertain","needs_input","Owner reviewed delivery. Supply further instructions in Dialogue.")
-            return {"status":"needs_input"}
+            return "needs_input",None,None
         if item["status"]!="approval":
             raise ValueError("No decision pending")
         now=int(time.time())
         with self.store.db() as db:
-            db.execute("BEGIN IMMEDIATE")
             row=db.execute("SELECT action,scope,created FROM decisions WHERE id=? AND mission=? AND status='pending'",
                            (q.get("decision"),item["id"])).fetchone()
             if not row:raise ValueError("Decision already resolved or outside this mission")
@@ -337,14 +415,7 @@ class Crew:
             db.execute("UPDATE decisions SET status=?,resolved=? WHERE id=?",(action,now,q["decision"]))
             note=item["note"] if kind=="worker_launch" and action=="approve" else "Owner decision: "+action
             db.execute("UPDATE missions SET status=?,note=? WHERE id=?",(state,note,item["id"]))
-        if state=="queued":self.advance(self.store.mission(item["id"]))
-        if kind=="owner_decision":
-            try:
-                self.managed.send(item["address"],item["id"],"Owner decision: "+action+" · "+scope)
-            except (OSError,ValueError):
-                self.store.transition(item["id"],state,"uncertain","Decision recorded. Delivery unconfirmed.")
-                raise
-        return {"status":self.store.mission(item["id"])["status"]}
+        return state,kind,scope
 
     def reconcile(self,item,folder):
         state=item["status"]
@@ -460,6 +531,12 @@ class Crew:
         if item["attempt"]:
             payload["feedback"]=item["note"]
         payload["excluded"]=[str(path) for path in self.excluded_projects(directory)]
+        if member["runtime"] not in RUNTIMES:
+            with self.store.db() as db:
+                row = db.execute("SELECT manifest FROM adapters WHERE id=? AND enabled",
+                                 (member["runtime"],)).fetchone()
+            if row:
+                payload["adapterManifest"] = json.loads(row[0])
         (folder/"input.json").write_text(json.dumps(payload))
         (folder/"structured").touch()
         try:
@@ -474,7 +551,14 @@ class Crew:
         except Exception:
             self.store.transition(identifier,"dispatching","uncertain","Herdr launch could not be confirmed. Inspect the session before retrying.")
 
-    def cancel(self, item):
+    def cancel(self, item, q=None):
+        with self.app.lock, self.store.atomic() as db:
+            root = self.check_item(db,item,q,"cancel")
+            if q is None and item["epoch"] != root["epoch"]:
+                raise ValueError("Stale cancellation")
+            return self._cancel(item)
+
+    def _cancel(self, item):
         state=item["status"]
         if state in FINAL:
             return {"status":state}
@@ -523,7 +607,8 @@ class Crew:
                 if parent["status"]!=stage:self.store.transition(parent["id"],parent["status"],stage)
         for item in self.rows("""SELECT m.* FROM missions m JOIN missions p ON p.id=m.parent
                 WHERE m.kind='assignment' AND m.status IN ('review','failed','uncertain','needs_input','canceled')
-                AND coalesce(m.notification,'') != m.status AND p.status IN ('waiting','reviewing','coordinating')"""):
+                AND coalesce(m.notification,'') != m.status AND p.status IN ('waiting','reviewing','coordinating')
+                AND NOT EXISTS (SELECT 1 FROM transfers WHERE mission=p.id AND status='preparing')"""):
             parent = self.store.mission(item["parent"])
             try:
                 key, _, path = self.app.context(parent)
@@ -532,7 +617,11 @@ class Crew:
                     continue
                 prompt="World assignment "+item["id"]+" is "+item["status"]+". Inspect get_task_result and report progress."
                 if not self.managed.get(addr):continue
-                with self.store.db() as db:
+                with self.store.atomic() as db:
+                    current = self.store.mission(item["id"])
+                    if (not current or current["parent"] != parent["id"] or current["status"] != item["status"]
+                            or self.check_item(db,current,None,"notify") != parent):
+                        continue
                     db.execute("UPDATE missions SET notification=? WHERE id=?",(item["status"],item["id"]))
                 try:
                     self.managed.send(addr,parent["id"],prompt)

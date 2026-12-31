@@ -1,6 +1,10 @@
 # MacBook acceptance checklist
 
 - [ ] Start server, open world and verify all ten original sprites and navigation.
+- [ ] Follow [Owner authentication](adapter-sdk.md#local-client-migration). Verify the first POST prompts for the token, a restart rejects the old token with 403 and the next submission prompts again. After handover, check that a child decision rejects the previous epoch and accepts the current root epoch.
+
+The Playwright clients in `tests/browser.cjs`, `tests/browser-crew.cjs`, `tests/browser-managed-log.cjs` and `tests/browser-terminal.cjs` still need to handle the Owner prompt before navigation. Supply a disposable server's credential only to that prompt on the expected origin. Keep it out of logs and traces. Until then, browser checks that require POST may fail.
+
 - [ ] Migrate existing v0.2.4 same-origin workspace setup; reload to check SQLite persistence.
 - [ ] Configure a disposable Git checkout; verify Shipyard read-only status.
 - [ ] Run doctor; validate hc 0.1.23 and installed CLI versions.

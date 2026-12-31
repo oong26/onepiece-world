@@ -1,5 +1,6 @@
 // Run against a disposable configured server with an idle, registered Captain.
 const assert = require('node:assert/strict');
+const handleDialogs = require('./browser.cjs').ownerPrompt();
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 async function main() {
@@ -8,6 +9,7 @@ async function main() {
   const browser = await chromium.launch({executablePath: CHROMIUM_PATH || undefined, headless: true});
   try {
     const page = await browser.newPage();
+    handleDialogs(page);
     await page.goto(new URL('/#/world', TEST_URL).href);
     await page.click('#openDialogue');
     await page.waitForFunction(() => document.querySelector('#conversationPicker').value && !document.querySelector('#send').disabled);

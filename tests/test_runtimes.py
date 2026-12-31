@@ -6,7 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.runtimes import RUNTIMES, Registry, Event, RunRequest, sandbox_profile
 from backend.server import App, validate
@@ -315,6 +315,66 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(next(tool for tool in tools.values() if tool["name"]=="dispatch_task")["annotations"]["readOnlyHint"])
         without_bridge=RUNTIMES["codex"].command(RunRequest(self.repo,scratch,"",""),env.copy())
         self.assertFalse(any("approval_mode" in arg for arg in without_bridge))
+
+    def test_codex_launch_access_and_exclusions(self):
+        adapter = RUNTIMES["codex"]
+        excluded = self.repo / "other-workspace"
+        binary = "/usr/local/bin/codex"
+        for worker in (False, True):
+            scratch = self.root / ("worker" if worker else "captain")
+            request = RunRequest(self.repo, scratch, "", "", self.root / "bridge.json",
+                                 worker=worker, excluded=(excluded,))
+            with (self.subTest(worker=worker),
+                  patch.object(adapter, "executable", return_value=(binary, binary)),
+                  patch.object(adapter, "_probe", return_value={"worker": True, "captain": True}),
+                  patch.dict(os.environ, CODEX_HOME=str(self.root / "absent")),
+                  patch("backend.runtimes.subprocess.run", return_value=Mock(returncode=0)),
+                  patch("backend.runtimes.subprocess.Popen") as launch):
+                adapter.start(request)
+                argv = launch.call_args.args[0]
+                options = launch.call_args.kwargs
+                cwd = self.repo if worker else scratch
+                self.assertEqual(options["cwd"], cwd)
+                self.assertEqual(options["env"]["PWD"], str(cwd))
+                self.assertEqual(options["env"]["GIT_CONFIG_GLOBAL"], os.devnull)
+                self.assertEqual(argv[:2], ["/usr/bin/sandbox-exec", "-p"])
+                self.assertEqual(argv[3:5], [binary, "exec"])
+                self.assertEqual(argv[argv.index("--sandbox")+1],
+                                 "workspace-write" if worker else "read-only")
+                self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
+                profile = argv[2]
+                project = f"(subpath {json.dumps(str(self.repo.resolve()))})"
+                grant = "(allow file-write* " + project
+                self.assertIn("(deny file-write*)", profile)
+                self.assertIn("(deny file-write* " + project, profile)
+                self.assertEqual(grant in profile, worker)
+                for access in ("read", "write"):
+                    deny = f"(deny file-{access}* (subpath {json.dumps(str(excluded.resolve()))})"
+                    self.assertGreater(profile.index(deny), profile.find(grant))
+
+    def test_claude_checkout_edits_are_worker_only(self):
+        scratch = self.root / "scratch"
+        excluded = self.repo / "other-workspace"
+        for worker in (False, True):
+            for bridge in (None, self.root / "bridge.json"):
+                with self.subTest(worker=worker, bridge=bridge):
+                    request = RunRequest(self.repo, scratch, "", "", bridge,
+                                         worker=worker, excluded=(excluded,))
+                    argv = RUNTIMES["claude"].command(request, {})
+                    allowed = (argv[argv.index("--allowedTools")+1].split(",")
+                               if "--allowedTools" in argv else [])
+                    expected = ["Edit(./**)", "Write(./**)"] if worker else []
+                    if bridge:
+                        expected.append("mcp__crew__*")
+                    self.assertEqual(allowed, expected)
+                    if not worker:
+                        self.assertIn("Read,Glob,Grep", argv)
+                    profile = sandbox_profile(request)
+                    grant = f'(allow file-write* (subpath "{self.repo.resolve()}")'
+                    deny = f'(deny file-write* (subpath "{excluded.resolve()}")'
+                    self.assertEqual(grant in profile, worker)
+                    self.assertIn(deny, profile)
+                    self.assertGreater(profile.index(deny), profile.find(grant))
 
     def test_standalone_worker_imports(self):
         import subprocess, sys

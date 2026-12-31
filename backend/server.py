@@ -1,3 +1,4 @@
+import tempfile
 import argparse, json, os, re, shutil, sys, secrets, threading
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,7 @@ def require(ok,msg):
 def ident(x):require(isinstance(x,str) and ID.fullmatch(x),"Invalid ID");return x
 def text(x,n,required=False):
     require(isinstance(x,str) and len(x)<=n and (not required or bool(x.strip())) and "\x00" not in x,"Invalid text field");return x
-def validate(config):
+def validate(config, runtimes=RUNTIMES):
     require(isinstance(config,dict) and isinstance(config.get("spaces"),list) and len(config["spaces"])<=100,"Invalid workspace list")
     ids=set()
     for w in config["spaces"]:
@@ -29,7 +30,7 @@ def validate(config):
         i=ident(w.get("id"));require(i not in ids,"Duplicate workspace ID");ids.add(i)
         text(w.get("name"),80,True)
         allowed=w.get("allowed")
-        require(isinstance(allowed,list) and len(allowed)>0 and all(x in RUNTIMES for x in allowed),"Invalid runtime policy")
+        require(isinstance(allowed,list) and len(allowed)>0 and all(isinstance(x,str) and x in runtimes for x in allowed),"Invalid runtime policy")
         require(w.get("defaultRuntime") in allowed,"Invalid default runtime")
         text(w.get("defaultModel",""),200)
         repos=w.get("repositories")
@@ -63,6 +64,7 @@ def detected_runtime(row):
 
 class App:
     def __init__(self,store,core,enabled=False):
+        self.owner_token = secrets.token_urlsafe(32)
         self.store=store;self.core=core;self.enabled=enabled;self.lock=threading.RLock();self.attachments=Attachments();self.crew=Crew(self)
     def workspace(self,id):
         cfg=self.store.get()["config"] or {}
@@ -230,6 +232,7 @@ class App:
                 if key[2]==CAPTAIN and self.crew.port and q.get("managed",True):
                     addr=self.crew.managed.create(key,a,path,title)
                 else:
+                    require(a["runtime"] in RUNTIMES,"Custom runtime supports managed execution only")
                     addr=self.core.launch(*key,a,path)
                     require(not self.store.owns(key,addr),"Core returned an existing terminal; new conversation was not created")
                     self.store.bind(key,addr,title,a["runtime"],a["model"])
@@ -322,6 +325,9 @@ class App:
                 a.write(data.encode("utf-8"));return {"ok":True}
             raise Invalid("Unknown terminal action")
     def mission(self,q):
+        if q.get("action") in ("handover_preview","handover_confirm","handover_cancel"):
+            from .handover import transfer
+            return transfer(self,q)
         with self.lock:
             action=q.get("action")
             if action=="create":
@@ -330,9 +336,12 @@ class App:
                 id=self.store.create_mission(key,text(q.get("title"),150,True),text(q.get("prompt"),16000,True))
                 return {"id":id}
             item=self.store.mission(ident(q.get("id")));require(item is not None,"Mission not found")
+            require(item["workspace"]==q.get("workspace",item["workspace"]),"Mission outside workspace")
+            require(item["repo"]==q.get("repo",item["repo"]),"Mission outside repository")
             if item["kind"]:
+                require(action in ("approve","deny","reconcile","cancel"),"Invalid crew action")
                 if action in ("approve","reconcile"):self.execution()
-                if action=="cancel":return self.crew.cancel(item)
+                if action=="cancel":return self.crew.cancel(item,q)
                 if action in ("approve","deny","reconcile"):
                     return self.crew.decide(item,action,q)
                 raise Invalid("Use the registered Captain to review crew assignments")
@@ -383,6 +392,11 @@ def handler_for(app,port):
                 if bridge:
                     require(self.headers.get("Host") in allowed_hosts and not self.headers.get("Origin"),"Invalid dispatcher origin")
                 else:self.guard(mutate)
+                if mutate and not bridge:
+                    credentials = self.headers.get_all("Authorization", [])
+                    if len(credentials) != 1 or not secrets.compare_digest(
+                            credentials[0].encode(), ("Bearer " + app.owner_token).encode()):
+                        return self.response({"error":"Owner authentication required"},403)
                 q={}
                 if mutate:
                     require(self.headers.get("Content-Type","").split(";")[0]=="application/json","JSON required")
@@ -397,10 +411,12 @@ def handler_for(app,port):
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
                 if u.path=="/api/health" and not mutate:return self.response({"version":"1.1.0-rc.2","hc":bool(app.core.binary),"execution":app.enabled})
                 if u.path=="/api/runtimes" and not mutate:return self.response(app.crew.adapters.diagnostics(app.enabled))
+                if u.path=="/api/runtimes" and mutate:
+                    with app.lock:return self.response(app.crew.adapters.change(q))
                 if u.path=="/api/state":
                     if mutate:
-                        config=validate(q.get("config"));rev=q.get("revision");require(type(rev) is int,"Revision required")
-                        with app.lock:new=app.store.put(config,rev)
+                        rev=q.get("revision");require(type(rev) is int,"Revision required")
+                        with app.lock:new=app.store.put(validate(q.get("config"),app.crew.adapters),rev)
                         return self.response({"revision":new})
                     return self.response(app.store.get())
                 if u.path=="/api/rooms" and not mutate:return self.response(app.rooms())
@@ -414,7 +430,11 @@ def handler_for(app,port):
                 if u.path=="/api/session" and mutate:return self.response(app.session(q))
                 if u.path=="/api/terminal" and mutate:return self.response(app.terminal(q))
                 if u.path=="/api/missions":
-                    if mutate:return self.response(app.mission(q))
+                    if mutate:
+                        if q.get("action") in ("approve","deny","reconcile","cancel"):
+                            require(type(q.get("epoch")) is int and q.get("repo") and q.get("workspace"),
+                                    "Mission workspace, repo and integer epoch required")
+                        return self.response(app.mission(q))
                     id=query.get("workspace",[""])[0];app.workspace(id);return self.response(app.store.missions(id))
                 if u.path=="/api/project/file" and mutate:
                     _,_,path=app.context(q,worker=False)
@@ -467,7 +487,12 @@ def main():
             except Exception as error:print("Crew monitor:",type(error).__name__,file=sys.stderr)
     monitor_thread=threading.Thread(target=monitor,daemon=True)
     monitor_thread.start()
-    try:server.serve_forever()
+    try:
+        with tempfile.NamedTemporaryFile(dir=app.store.path.parent, prefix=".owner-", mode="w") as credential:
+            credential.write(app.owner_token)
+            credential.flush()
+            print("Owner credential file (valid until shutdown):", credential.name, flush=True)
+            server.serve_forever()
     except KeyboardInterrupt:pass
     finally:
         stopped.set();monitor_thread.join()
