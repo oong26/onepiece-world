@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### v1.1.0-rc.2
 
+- Fixed absolute checkout path aliases (including macOS /var and /private/var) while retaining symlink and protected-directory checks.
 - Added scoped, read-only project and current-turn attachment tools for all managed Captain runtimes, retaining scratch isolation.
 - Added a live read-only structured run log in place of disabled interactive terminal controls for managed sessions.
 - Recover completed standalone Captain turns that did not close their request; keep unresolved and uncertain assignments gated.

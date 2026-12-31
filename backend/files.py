@@ -43,10 +43,27 @@ def read_scoped_text(root, value, excluded=()):
         raise ValueError("Invalid file path")
     root=Path(root).resolve()
     path=Path(value)
+    if ".." in path.parts:
+        raise ValueError("File is outside the allowed directory")
     if path.is_absolute():
-        try:path=path.relative_to(root)
-        except ValueError:raise ValueError("File is outside the allowed directory") from None
-    if not path.parts or any(part==".." or part.casefold()==".git" for part in path.parts):
+        if path.is_relative_to(root):
+            path=path.relative_to(root)
+        else:
+            # macOS exposes the same checkout under /var and /private/var
+            # (and case aliases may exist on APFS). Match only a directory
+            # prefix identifying the authorized root. Never resolve the full
+            # filename: doing so would hide symlinks below that root.
+            for prefix in reversed(path.parents):
+                try:
+                    matches=prefix.samefile(root)
+                except OSError:
+                    continue
+                if matches:
+                    path=path.relative_to(prefix)
+                    break
+            else:
+                raise ValueError("File is outside the allowed directory")
+    if not path.parts or any(part.casefold()==".git" for part in path.parts):
         raise ValueError("File is outside the allowed directory")
     # Refuse private data and other configured checkout roots, even on a
     # case-insensitive filesystem. Walk using directory descriptors with

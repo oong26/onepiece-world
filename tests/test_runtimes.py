@@ -11,6 +11,7 @@ from unittest.mock import Mock
 from backend.runtimes import RUNTIMES, Registry, Event, RunRequest, sandbox_profile
 from backend.server import App, validate
 from backend.store import Store
+from backend.files import read_scoped_text
 from test_backend import config, Fake
 
 
@@ -152,6 +153,32 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.app.crew.managed.parse_turn(invalid)
 
+
+    def test_scoped_absolute_path_accepts_root_alias_not_in_project_symlinks(self):
+        target=self.repo/"docs"/"requirements.md"
+        target.parent.mkdir()
+        target.write_text("# Requirements")
+        alias=self.root/"temp-alias"
+        alias.symlink_to(self.root.resolve(),target_is_directory=True)
+        aliased_target=alias/"repo"/"docs"/"requirements.md"
+        self.assertEqual(read_scoped_text(self.repo,str(aliased_target))["text"],"# Requirements")
+        self.assertEqual(read_scoped_text(self.repo,str(target.resolve()))["path"],"docs/requirements.md")
+        inside=self.repo/"inside-alias"
+        inside.symlink_to(self.repo.resolve(),target_is_directory=True)
+        outside=self.root/"secret.md"
+        outside.write_text("outside")
+        (self.repo/"escape").symlink_to(outside.resolve())
+        protected=self.repo/"other-project"
+        protected.mkdir()
+        (protected/"secret.md").write_text("protected")
+        with self.assertRaises(ValueError):
+            read_scoped_text(self.repo,str(alias/"repo"/"other-project"/"secret.md"),(protected,))
+        (self.repo/".git").mkdir()
+        (self.repo/".git"/"config").write_text("git metadata")
+        for denied in (inside/"docs"/"requirements.md",alias/"repo"/"inside-alias"/"docs"/"requirements.md",
+                       self.repo/"escape",alias/"secret.md",alias/"repo"/".."/"secret.md",alias/"repo"/".git"/"config"):
+            with self.subTest(path=denied),self.assertRaises(ValueError):
+                read_scoped_text(self.repo,str(denied))
 
     def test_managed_scoped_file_access_and_current_attachment(self):
         self.workspace["allowed"]=list(RUNTIMES)
