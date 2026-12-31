@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### v1.1.0-rc.2
 
+- Supply bounded UTF-8 attachment contents directly to managed Captain turns, avoiding interactive approval for explicitly uploaded text.
+- Annotate read-only crew MCP tools and configure Codex approval only for those scoped reads; show tool outcomes in live run logs without recording payloads.
+
 - Fixed absolute checkout path aliases (including macOS /var and /private/var) while retaining symlink and protected-directory checks.
 - Added scoped, read-only project and current-turn attachment tools for all managed Captain runtimes, retaining scratch isolation.
 - Added a live read-only structured run log in place of disabled interactive terminal controls for managed sessions.

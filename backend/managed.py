@@ -8,7 +8,7 @@ import uuid
 
 from .runtimes import RunRequest
 from .crew_bridge import FIELDS
-from .files import read_scoped_text
+from .files import read_scoped_text, attachment_text_context
 
 
 class Managed:
@@ -115,7 +115,8 @@ class Managed:
                             "Your working directory is scratch, not the project. Use read_project_file "
                             "and read_attachment as appropriate. Tool schemas: "+json.dumps(FIELDS))
         request = RunRequest(Path(session["directory"]), folder/"scratch", member["model"],
-                             POLICY+"\n"+instructions+" Project is read-only.\n"+context+"\n"+prompt,
+                             POLICY+"\n"+instructions+" Project is read-only.\n"+context+"\n"+prompt
+                             + attachment_text_context(attachments),
                              None if turn_tools else cfg, private=self.store.path.parent, excluded=excluded)
         self.issues.pop(addr, None)
         self.running[addr] = None

@@ -11,7 +11,8 @@ from unittest.mock import Mock
 from backend.runtimes import RUNTIMES, Registry, Event, RunRequest, sandbox_profile
 from backend.server import App, validate
 from backend.store import Store
-from backend.files import read_scoped_text
+from backend.files import read_scoped_text, save_files, attachment_text_context, ATTACHMENT_CONTEXT_LIMIT
+from backend.crew_bridge import handle, READ_ONLY_TOOLS
 from test_backend import config, Fake
 
 
@@ -219,6 +220,8 @@ class RuntimeTests(unittest.TestCase):
             {"name":"notes.md","data":base64.b64encode(b"Owner attachment").decode()}]})
         self.wait(addr)
         self.assertIsNone(self.app.crew.active(addr))
+        self.assertIn('"text": "Owner attachment"',adapter.requests[-1].prompt)
+        self.assertNotIn("other workspace",adapter.requests[-1].prompt)
         self.assertEqual(self.store.missions("office")[0]["status"],"completed")
         self.assertNotIn(addr,self.app.crew.managed.attachments)
         with self.assertRaises(ValueError):
@@ -247,6 +250,68 @@ class RuntimeTests(unittest.TestCase):
         self.app.session({**self.scope,"action":"send","prompt":"New mission"})
         self.wait(addr)
         self.assertNotEqual(self.app.crew.active(addr)["id"],root["id"])
+
+    def test_attachment_context_is_bounded_and_current_turn_only(self):
+        data = "# Requirement — Indonesian\n" + "Feature detail\n"*1400
+        def upload(name, raw):
+            return {"name":name,"data":base64.b64encode(raw).decode()}
+        _, items = save_files(self.root/"attachments",[
+            upload("requirement-v1.2.0.md", data.encode()),
+            upload("too-large.md", b"z"*70000),
+            upload("binary", b"\0binary"),
+            upload("another.md", b"another selected file")])
+        context = attachment_text_context(items)
+        payload = context.split("\n[",1)[1]
+        records = json.loads("["+payload)
+        self.assertLessEqual(len(("["+payload).encode()), ATTACHMENT_CONTEXT_LIMIT)
+        self.assertEqual(records[0]["text"],data)
+        self.assertFalse(records[0]["truncated"])
+        self.assertIn("limit",records[1]["unavailable"])
+        self.assertNotIn("text",records[1])
+        self.assertIn("Binary",records[2]["unavailable"])
+        self.assertEqual(records[3]["text"],"another selected file")
+        self.assertEqual(attachment_text_context([]),"")
+        # The next owner message does not automatically resend the attachment contents.
+        self.workspace["allowed"]=list(RUNTIMES)
+        self.store.put(validate(self.config),0)
+        addr=self.app.session({**self.scope,"action":"new","runtime":"codex"})["address"]
+        adapter=self.registry["codex"]
+        self.app.session({**self.scope,"action":"send","prompt":"Read this","files":[upload("notes.md",b"unique content")]})
+        self.wait(addr)
+        self.assertIn('"text": "unique content"',adapter.requests[-1].prompt)
+        self.assertNotIn("unique content",str(self.store.replay(addr,0)))
+        self.app.session({**self.scope,"action":"send","prompt":"Continue"})
+        self.wait(addr)
+        self.assertNotIn("unique content",adapter.requests[-1].prompt)
+
+    def test_mcp_read_only_annotations_and_codex_approval_scope(self):
+        tools = {tool["name"]:tool for tool in handle("tools/list",{}, {})["tools"]}
+        self.assertEqual({name for name,tool in tools.items() if tool["annotations"]["readOnlyHint"]}, READ_ONLY_TOOLS)
+        for name in READ_ONLY_TOOLS:
+            self.assertEqual(tools[name]["annotations"],{"readOnlyHint":True,"destructiveHint":False,
+                             "idempotentHint":True,"openWorldHint":False})
+        scratch=self.root/"scratch"
+        scratch.mkdir()
+        bridge=self.root/"bridge.json"
+        bridge.write_text("{}")
+        env={"PATH":os.environ["PATH"],"CODEX_HOME":str(self.root/"absent")}
+        request=RunRequest(self.repo,scratch,"","",bridge)
+        argv=RUNTIMES["codex"].command(request,env.copy())
+        approvals={arg.split(".")[3] for arg in argv if arg.endswith('.approval_mode="approve"')}
+        self.assertEqual(approvals,READ_ONLY_TOOLS)
+        self.assertIn("read-only",argv)
+        self.assertNotIn("--dangerously-bypass-approvals-and-sandbox",argv)
+        worker=RunRequest(self.repo,scratch,"","",bridge,worker=True)
+        self.assertFalse(any("approval_mode" in arg for arg in RUNTIMES["codex"].command(worker,env.copy())))
+
+    def test_codex_tool_log_reports_outcome_without_payload(self):
+        for status,error,expected in [("completed",None,"completed"),("failed",{"message":"secret"},"failed"),
+                                       ("completed",{"message":"secret"},"failed")]:
+            part={"type":"mcp_tool_call","id":"a","tool":"read_attachment","status":status,"error":error,
+                  "result":{"content":[{"text":"secret"}]}}
+            event=next(RUNTIMES["codex"].translate({"type":"item.completed","item":part}))
+            self.assertEqual(event.text,"MCP tool: read_attachment ("+expected+")")
+            self.assertNotIn("secret",event.text)
 
     def test_native_event_translation(self):
         samples = {

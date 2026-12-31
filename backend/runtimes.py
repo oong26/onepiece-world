@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from .crew_bridge import READ_ONLY_TOOLS
 from typing import Protocol
 
 SANDBOX = "/usr/bin/sandbox-exec"
@@ -349,6 +350,11 @@ class Codex(CLI):
             command, *args = bridge_command(request)
             argv.extend(["-c", "mcp_servers.crew.command=" + json.dumps(command),
                          "-c", "mcp_servers.crew.args=" + json.dumps(args)])
+            if not request.worker:
+                # Only World-owned, capability-scoped read tools are preapproved.
+                # Mutation and owner decisions keep their existing approval gates.
+                for tool in sorted(READ_ONLY_TOOLS):
+                    argv.extend(["-c", f'mcp_servers.crew.tools.{tool}.approval_mode="approve"'])
         return [*argv, "-"]
 
     def translate(self, item):
@@ -357,7 +363,12 @@ class Codex(CLI):
             if part["type"] == "agent_message":
                 yield Event("message", part["text"], part["id"])
             elif part["type"] == "mcp_tool_call":
-                yield Event("tool", "MCP tool: "+str(part.get("tool","tool"))[:120], part["id"])
+                # Report the outcome without recording arguments or file contents.
+                result = part.get("result")
+                failed = part.get("status") == "failed" or bool(part.get("error")) or (
+                    isinstance(result, dict) and result.get("isError") is True)
+                status = "failed" if failed else ("completed" if part.get("status") == "completed" else "unknown")
+                yield Event("tool", "MCP tool: "+str(part.get("tool","tool"))[:120]+" ("+status+")", part["id"])
             elif part["type"] == "command_execution":
                 yield Event("tool", "Command execution completed (exit: "+str(part.get("exit_code","unknown"))[:20]+")", part["id"])
         elif item.get("type") == "turn.completed":
