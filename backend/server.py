@@ -367,7 +367,7 @@ def handler_for(app,port):
                     args=q.get("arguments",{})
                     require(isinstance(args,dict),"Invalid dispatcher arguments")
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
-                if u.path=="/api/health" and not mutate:return self.response({"version":"0.8.0-rc.7","hc":bool(app.core.binary),"execution":app.enabled})
+                if u.path=="/api/health" and not mutate:return self.response({"version":"1.0.0","hc":bool(app.core.binary),"execution":app.enabled})
                 if u.path=="/api/runtimes" and not mutate:return self.response(app.core.detect())
                 if u.path=="/api/state":
                     if mutate:

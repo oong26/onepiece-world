@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to OnePiece World will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-31
+
+### 🏴‍☠️ The Grand Line — First Stable Release
+
+The first stable release of OnePiece World, a One Piece-inspired multi-agent AI orchestration platform that transforms software development into an interactive pixel-art experience.
+
+### Added
+
+#### AI Agent Orchestration
+
+- Multi-agent orchestration with Captain and crew member workflows.
+- Role-based task delegation and assignment.
+- Task dependency management and review workflows.
+- Integration with Claude Code, Codex, and OpenCode.
+- Custom AI runtime and model configuration for individual crew members.
+- Custom crew roles, persistent instructions, and SKILL.md support.
+- Mission Board for tracking delegated tasks and progress.
+- Captain's Call for human-in-the-loop approvals and decisions.
+
+#### Interactive World
+
+- Interactive Thousand Sunny pixel-art environment.
+- Ten configurable Straw Hat crew members.
+- Dynamic crew movement and status-based animations.
+- Environmental motion and visual effects.
+- Crew activity visualization for idle, working, completed, and attention-required states.
+- Interactive character navigation and dialogue.
+- Game Mode for an immersive workspace experience.
+- Camera controls and crew focus.
+
+#### Conversations
+
+- Rich Markdown dialogue rendering.
+- Support for formatted text, tables, lists, and code blocks.
+- Clickable project file references and file previews.
+- File attachments in conversations.
+- Live terminal integration.
+- Conversation history and management.
+- Floating dialogue panel with minimize and fullscreen controls.
+
+#### Workspace Management
+
+- Multiple workspaces and project configurations.
+- Independent crew configuration per workspace.
+- Persistent workspace data and conversation history.
+- Command Deck for monitoring crew activity.
+- Observatory for operational visibility.
+
+#### Developer Experience
+
+- Installation, startup, backup, and diagnostic scripts.
+- Custom server port configuration.
+- Explicit execution mode configuration.
+- Local terminal integration.
+- Project documentation and setup instructions.
+
+### Changed
+
+- Enhanced world rendering and character movement.
+- Improved environmental and crew animations.
+- Redesigned dialogue layout and chat bubbles.
+- Improved navigation and Game Mode experience.
+- Refined crew status indicators and visual feedback.
+- Improved project documentation and onboarding experience.
+
+### Fixed
+
+- Workspace history initialization and persistence issues.
+- Captain request registration and task delegation issues.
+- Dialogue response truncation and formatting issues.
+- Static asset loading issues.
+- Character rendering and positioning issues.
+
+[Unreleased]: https://github.com/oong26/onepiece-world/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/oong26/onepiece-world/releases/tag/v1.0.0

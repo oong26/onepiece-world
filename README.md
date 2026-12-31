@@ -231,11 +231,26 @@ TEST_URL=http://127.0.0.1:8081 node tests/browser.cjs
 
 See [acceptance documentation](docs/ACCEPTANCE.md) and the [orchestration specification](orchestration-spec.md) for additional context. Fake runtime tests validate adapter behavior, not actual provider compatibility.
 
-## Project status
+## Project Status
 
-This is a release-candidate project. The current source includes enhanced world motion, navigation, crew status visualization and rich dialogue, while the existing server version identifier remains `0.8.0-rc.7`. The version identifier is not a guarantee that every roadmap item is complete.
+**OnePiece World v1.0.0 — The Grand Line**
 
-Areas for further improvement include fully independent ocean/hull/flag layers, dedicated animation frames for every crew state, depth-aware rendering, lossless structured chat history, real-runtime acceptance testing, and provider usage/cost reporting. GitHub PR integration and remote runtime management are not currently advertised as supported features.
+OnePiece World has reached its first stable release, establishing a foundation for gamified multi-agent AI orchestration.
+
+The platform features an interactive Thousand Sunny environment, dynamic world and crew animations, role-based task delegation, rich dialogue, workspace management, and human-in-the-loop approvals.
+
+The project remains under active development, with future releases focused on improving orchestration capabilities, visual immersion, runtime reliability, and developer experience.
+
+### Future Improvements
+
+- Further refinement of environmental and character animations.
+- Enhanced depth-aware rendering and world interactions.
+- Improved structured conversation history and runtime compatibility.
+- AI provider usage and cost reporting.
+- GitHub pull request integration.
+- Remote runtime management.
+
+Features listed under future improvements are not guaranteed to be available in the current release.
 
 ## Acknowledgements
 
