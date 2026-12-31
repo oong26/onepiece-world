@@ -246,7 +246,11 @@ See [acceptance documentation](docs/ACCEPTANCE.md) and the [orchestration specif
 
 ## Project Status
 
-**OnePiece World v1.2.0-rc.1**
+### Observatory (v1.3.0 RC)
+
+Open Observatory to inspect workspace runtime readiness, sessions, mission events and optional reported token usage. Enable workspace history and collection explicitly; configure retention and rate revisions locally. Reports are partial and estimated cost is not an invoice. See [Monitoring guide](docs/monitoring.md) for privacy, model support, estimates, export, upgrade and outstanding acceptance.
+
+**OnePiece World v1.3.0-rc.1**
 
 This release candidate adds the versioned local adapter SDK, runtime catalog management and Owner-approved Captain handover, built on runtime-independent orchestration. Native macOS provider handover and browser acceptance remain release gates.
 

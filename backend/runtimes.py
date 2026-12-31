@@ -17,6 +17,10 @@ else:
     # crew_runtime.py is also launched as a standalone script by Herdr.
     from crew_bridge import CAPTAIN_TRANSPORT_TOOLS, WORKER_TRANSPORT_TOOLS
 from typing import Protocol
+if __package__:
+    from .monitoring import native_sample
+else:
+    from monitoring import native_sample
 
 SANDBOX = "/usr/bin/sandbox-exec"
 HERE = Path(__file__).resolve().parent
@@ -40,6 +44,7 @@ class Event:
     kind: str
     text: str = ""
     identity: str = ""
+    usage: dict | None = None
 
 
 class RuntimeAdapter(Protocol):
@@ -387,6 +392,8 @@ class Claude(CLI):
                 elif block["type"] == "tool_use":
                     yield Event("tool", "Tool invoked: "+str(block.get("name","tool"))[:120], f"{message['id']}:{index}")
         elif item.get("type") == "result":
+            sample=native_sample(item.get("usage"),{"input":"input_tokens","output":"output_tokens","cachedInput":"cache_read_input_tokens","cacheWrite":"cache_creation_input_tokens"},counter="result",semantics="excludes-cache")
+            if sample: yield Event("usage",identity="result",usage=sample)
             if item.get("is_error"):
                 raise ValueError(classify(str(item.get("result", ""))))
             yield Event("completed")
@@ -446,6 +453,8 @@ class Codex(CLI):
             elif part["type"] == "command_execution":
                 yield Event("tool", "Command execution completed (exit: "+str(part.get("exit_code","unknown"))[:20]+")", part["id"])
         elif item.get("type") == "turn.completed":
+            sample=native_sample(item.get("usage"),{"input":"input_tokens","output":"output_tokens","cachedInput":"cached_input_tokens"},counter="turn",semantics="includes-cache")
+            if sample: yield Event("usage",identity="turn",usage=sample)
             yield Event("completed")
         elif item.get("type") == "error":
             raise ValueError(classify(str(item.get("message",""))))
@@ -488,6 +497,15 @@ class OpenCode(CLI):
         elif item.get("type") == "error":
             raise ValueError(classify(str(item.get("error", ""))))
         elif item.get("type") in ("step_finish", "step-finish"):
+            part=item.get("part",{})
+            if isinstance(part,dict) and isinstance(part.get("id"),str):
+                tokens=part.get("tokens")
+                if isinstance(tokens,dict):
+                    cache=tokens.get("cache",{})
+                    if isinstance(cache,dict):
+                        values={**tokens,"cacheRead":cache.get("read"),"cacheWrite":cache.get("write")}
+                        sample=native_sample(values,{"input":"input","output":"output","cachedInput":"cacheRead","cacheWrite":"cacheWrite","reasoning":"reasoning","total":"total"},counter=part["id"],aggregation="delta")
+                        if sample: yield Event("usage",identity=part["id"],usage=sample)
             yield Event("completed")
 
 

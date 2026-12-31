@@ -181,6 +181,9 @@ class Managed:
                             record("tools_ready")
                         elif event.kind == "tool":
                             record("tool",redact_report(event.text),"runtime-tool:"+event.identity)
+                        elif event.kind == "usage":
+                            from .monitoring import capture
+                            capture(self.store,addr,run,mission,runtime,event.identity,event.usage,str(step))
                         elif event.kind == "completed":
                             complete = True
                     if not complete:

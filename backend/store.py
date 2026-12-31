@@ -105,6 +105,8 @@ class Store:
                 db.execute("""CREATE TRIGGER forget_transfer AFTER DELETE ON missions BEGIN
                     DELETE FROM transfers WHERE mission=old.id;
                 END""")
+        from .monitoring import initialize
+        with self.db() as db: initialize(db)
         os.chmod(self.path,0o600)
 
     @contextmanager
@@ -173,6 +175,11 @@ class Store:
             for wid,w in existing.items():
                 if not w.get("persistHistory"):
                     db.execute("DELETE FROM runtime_events WHERE address IN (SELECT address FROM conversations WHERE workspace=?)",(wid,))
+            for wid, in db.execute("SELECT workspace FROM analytics_settings").fetchall():
+                if wid not in existing or not existing[wid].get("persistHistory"):
+                    db.execute("DELETE FROM usage_records WHERE workspace=?",(wid,))
+                    db.execute("DELETE FROM analytics_settings WHERE workspace=?",(wid,))
+                    db.execute("DELETE FROM analytics_rates WHERE workspace=?",(wid,))
             rev=revision+1
             db.execute("INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",(rev,json.dumps(config)))
         return rev

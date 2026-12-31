@@ -409,7 +409,7 @@ def handler_for(app,port):
                     args=q.get("arguments",{})
                     require(isinstance(args,dict),"Invalid dispatcher arguments")
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
-                if u.path=="/api/health" and not mutate:return self.response({"version":"1.2.0-rc.1","hc":bool(app.core.binary),"execution":app.enabled})
+                if u.path=="/api/health" and not mutate:return self.response({"version":"1.3.0-rc.1","hc":bool(app.core.binary),"execution":app.enabled})
                 if u.path=="/api/runtimes" and not mutate:
                     inventory=getattr(app.crew.adapters,"inventory",None)
                     if inventory and parse_qs(u.query).get("catalog")==["1"]:
@@ -419,6 +419,29 @@ def handler_for(app,port):
                     if q.get("action")=="register" and isinstance(q.get("manifest"),dict) and q["manifest"].get("driver")=="local-process":
                         app.execution()
                     with app.lock:return self.response(app.crew.adapters.change(q))
+                if u.path=="/api/monitoring":
+                    from .monitoring import summary,configure,add_rate,csv_export
+                    if not mutate:
+                        q={k:v[0] for k,v in query.items()}
+                    w=app.workspace(q.get("workspace"))
+                    require(w.get("persistHistory"),"Enable workspace history to inspect monitoring data")
+                    if mutate:
+                        if q.get("action")=="settings": return self.response(configure(app.store,w,q))
+                        if q.get("action")=="rate": return self.response(add_rate(app.store,w["id"],q))
+                        raise Invalid("Unknown monitoring action")
+                    result=summary(app.store,w["id"],q)
+                    if q.get("format")=="csv": return self.response({"csv":csv_export(result)})
+                    if q.get("format")!="json":
+                        result["health"]=[{k:r.get(k) for k in ("id","version","installed","worker","captain","auth","reason")}
+                            for r in app.crew.adapters.diagnostics(app.enabled)]
+                        try:
+                            result["sessions"]=[{k:r.get(k) for k in ("address","worker","runtime","model","status","managed")}
+                                for r in app.rooms()["rooms"].get(w["id"],[])][:100]
+                        except (CoreError,ValueError,OSError): result["sessions"]=[]
+                        for row in result["health"]:
+                            if row.get("reason") and ("/" in row["reason"] or "\\" in row["reason"]):
+                                row["reason"]="Check runtime configuration and local diagnostics"
+                    return self.response(result)
                 if u.path=="/api/state":
                     if mutate:
                         rev=q.get("revision");require(type(rev) is int,"Revision required")

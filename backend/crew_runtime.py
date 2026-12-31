@@ -22,6 +22,7 @@ def record(folder, name, value):
 
 def execute(folder):
     cfg = json.loads((folder / "input.json").read_text())
+    collect_usage=cfg.pop("collectUsage",False) is True
     member = cfg["member"]
     excluded=tuple(Path(path) for path in cfg.pop("excluded",[]))
     manifest = cfg.pop("adapterManifest", None)
@@ -38,9 +39,14 @@ def execute(folder):
         adapter.send(handle, prompt)
         parts = {}
         complete = False
+        samples = {}
         for event in adapter.events(handle):
             if event.kind == "message":
                 parts.setdefault(event.identity, event.text)
+            elif event.kind == "usage" and collect_usage and len(samples)<128:
+                samples.setdefault(event.identity,event.usage)
+                try: record(folder,"usage",samples)
+                except (OSError,ValueError,TypeError): pass
             elif event.kind == "completed":
                 complete = True
         if not complete:

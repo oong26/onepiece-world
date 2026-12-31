@@ -129,3 +129,9 @@ Before release, use a disposable Git checkout with harmless data and explicit au
 - [ ] Record tested native CLI versions and actual provider/SDK compatibility. The example is deterministic, not another live provider.
 
 Do not tag stable v1.2.0 until the outstanding release gates pass.
+
+## v1.3.0 RC acceptance
+
+- Run `python -m unittest discover -s tests` and `cd web && npm test`.
+- Verify Observatory workspace selection, history consent, collection toggle, rate version, dates, timezone, grouping, page exports and deletion in an isolated database.
+- Confirm native provider usage on macOS with authorized disposable runs; distinguish unavailable data from zero. No stable release until the mandatory v1.3.0 requirements are met.

@@ -15,9 +15,11 @@ from functools import lru_cache
 if __package__:
     from .runtimes import CLI, Event, RunRequest, SANDBOX, sandbox_profile, isolation_available
     from .crew_bridge import FIELDS
+    from .monitoring import normalize
 else:
     from runtimes import CLI, Event, RunRequest, SANDBOX, sandbox_profile, isolation_available
     from crew_bridge import FIELDS
+    from monitoring import normalize
 
 MAX_EVENT = 64 * 1024
 MAX_OUTPUT = 512 * 1024
@@ -181,6 +183,13 @@ class LocalProcess(CLI):
                             raise ValueError("Duplicate or excessive adapter events")
                         ids.add(item["id"]);count+=1
                         yield Event("message",item["text"],item["id"])
+                    elif set(item)=={"kind","id","usage"} and item["kind"]=="usage":
+                        if not isinstance(item["id"],str) or not 0<len(item["id"])<=128 or item["id"] in ids or len(ids)>=128:
+                            raise ValueError("Invalid adapter usage identity")
+                        ids.add(item["id"])
+                        try: sample=normalize(item["usage"])
+                        except ValueError: continue
+                        yield Event("usage",identity=item["id"],usage=sample)
                     else:
                         raise ValueError("Unsupported adapter event")
                 if len(buffer)>MAX_EVENT:

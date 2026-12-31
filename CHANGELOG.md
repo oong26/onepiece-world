@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### v1.3.0-rc.1
+
+- Add opt-in local Observatory usage records, bounded replay, explicit unknown counters, scoped timeline and session/runtime observations.
+- Add versioned owner-entered rate revisions, Decimal estimates, rate provenance and filtered paginated CSV/JSON export.
+- Add candidate usage parsing for managed Claude, Codex, OpenCode and the local-process SDK; live provider semantics and native macOS acceptance remain unverified.
+- Add task/mission timing and settings controls. This is an implementation candidate, not a stable release or complete billing system.
+
 ### v1.2.0-rc.1
 
 - Add a versioned local-process adapter SDK with Owner-reviewed, SHA-256-pinned executables, offline role probes, bounded JSON events, isolation and cancellation checks, and a deterministic example.

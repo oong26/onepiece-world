@@ -169,3 +169,10 @@ header #workspace,header #repository{max-width:220px;min-width:120px}.modalhead,
 #adapterDialog .check-line input{width:auto;flex:none;margin-top:5px}
 .handover-snapshot{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;padding:12px;border:1px solid #42606b;border-radius:8px;background:#101d25}
 #handoverContext{margin:12px 0}
+.monitor-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:12px 0}
+.monitor-controls label{display:flex;flex-direction:column;min-width:140px;gap:5px}
+.monitor-controls input[type=checkbox]{align-self:flex-start;width:auto}
+.monitor-table{overflow:auto;max-width:100%;margin-top:8px}
+.monitor-table table{border-collapse:collapse;width:100%;text-align:left;font-size:.85rem}
+.monitor-table th,.monitor-table td{padding:8px;border-bottom:1px solid var(--border,#64748b55);vertical-align:top;overflow-wrap:anywhere;max-width:240px}
+.monitor-table th{white-space:nowrap}

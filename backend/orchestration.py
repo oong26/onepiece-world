@@ -438,6 +438,16 @@ class Crew:
             result = json.loads((folder / "result").read_text())
             if result["status"] not in ("review","failed"):
                 raise ValueError("Invalid worker result")
+            if (folder/"usage").is_file():
+                try:
+                    from .monitoring import capture
+                    if (folder/"usage").stat().st_size<=512000:
+                        samples=json.loads((folder/"usage").read_text())
+                        runtime=json.loads((folder/"input.json").read_text())["member"]["runtime"]
+                        if isinstance(samples,dict):
+                            for identity,sample in list(samples.items())[:128]:
+                                capture(self.store,item["address"],folder.name,identifier,runtime,identity,sample)
+                except (OSError,ValueError,TypeError,KeyError): pass
             if (folder/"messages").exists():
                 messages=json.loads((folder/"messages").read_text())
                 runtime=json.loads((folder/"input.json").read_text())["member"]["runtime"]
@@ -530,6 +540,10 @@ class Crew:
                    "dependencies":[self.store.mission(d)["note"] for d in json.loads(item["depends"])]}
         if item["attempt"]:
             payload["feedback"]=item["note"]
+        from .monitoring import settings
+        try:
+            with self.store.db() as db: payload["collectUsage"]=settings(db,item["workspace"])["enabled"]
+        except Exception: payload["collectUsage"]=False
         payload["excluded"]=[str(path) for path in self.excluded_projects(directory)]
         if member["runtime"] not in RUNTIMES:
             with self.store.db() as db:

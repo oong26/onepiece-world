@@ -5,6 +5,7 @@ import {crewActivity,needsAttention,activityLabels} from './activity.js';
 import {TerminalView} from './terminal-view.js';
 import {latestExcerpt,turnDelta,errorMessage,legacyMessages} from './dialogue.js';
 import {createWorld,sprite,spritesReady} from './world.js';
+import {setupMonitoring} from './monitoring.js';
 import {handoverEligible, handoverPayload} from './runtime-settings.js';
 import {runtimes,uid,fresh,normalize,load,save,duplicate,selectActive,resolveRepository,historyKey,exportConfig,importConfig,updateRuntimeCatalog,rememberRuntimeIds} from './workspaces.js';
 const $=id=>document.getElementById(id);
@@ -1011,9 +1012,10 @@ $('refreshGit').onclick=()=>loadGit(gitResult?.selected);
 $('gitWorktree').onchange=e=>loadGit(e.target.value);
 $('newWorktree').onclick=async()=>{if(!gitResult||$('newWorktree').disabled)return;const branch=prompt('New branch name (from configured project HEAD):','opw/');if(!branch?.trim()||!confirm('Create a new Git worktree and branch '+branch+'? The current checkout will not be switched.'))return;const w=ws()?.id,r=repo()?.id;$('newWorktree').disabled=true;try{await ready();const result=await api('git',{action:'create',workspace:w,repo:r,branch:branch.trim()});if(w===ws()?.id&&r===repo()?.id)await loadGit(result.path);else notice('Worktree created: '+result.path);}catch(e){notice(e.message);if(w===ws()?.id&&r===repo()?.id)$('newWorktree').disabled=false;}};
 $('useWorktree').onclick=()=>{if(!gitResult||!ws())return;const w=ws(),p=gitResult.selected,existing=w.repositories.find(r=>r.path===p),r=existing||{id:uid(),name:(gitResult.branch||'Worktree')+' · '+p.split('/').at(-1),path:p};if(update(normalize({...w,repositories:existing?w.repositories:[...w.repositories,r],activeRepo:r.id}))){clearGit();render();restoreDraft();loadGit();}};
-async function renderHealth(){try{const h=await api('health');$('healthInfo').textContent='Herdr Core: '+(h.hc?'detected':'not installed / PATH missing')+' · Agent execution: '+(h.execution?'enabled':'disabled')+' · '+h.version;}catch(e){$('healthInfo').textContent=e.message;}}
+const monitoring=setupMonitoring({api,ws,ready,notice});
+async function renderHealth(){monitoring.refresh();try{const h=await api('health');$('healthInfo').textContent='Herdr Core: '+(h.hc?'detected':'not installed / PATH missing')+' · Agent execution: '+(h.execution?'enabled':'disabled')+' · '+h.version;}catch(e){$('healthInfo').textContent=e.message;}}
 $('refreshHealth').onclick=renderHealth;
-$('workspace').addEventListener('change',()=>{if(route==='missions')renderMissions();if(route==='shipyard'){clearGit();loadGit();}});
+$('workspace').addEventListener('change',()=>{if(route==='missions')renderMissions();if(route==='observatory')renderHealth();if(route==='shipyard'){clearGit();loadGit();}});
 $('repository').addEventListener('change',()=>{if(route==='missions')renderMissions();if(route==='shipyard'){clearGit();loadGit();};});
 let activityCache={snapshot:null,workspace:null,values:[]};
 function currentActivity(i){
