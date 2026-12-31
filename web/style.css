@@ -162,3 +162,10 @@ header #workspace,header #repository{max-width:220px;min-width:120px}.modalhead,
 /* Read-only managed runtime output; never attach xterm to a structured session. */
 #dialoguePanel #runLogPane{flex:1;min-height:0;overflow:auto;padding:0 14px 12px}
 #runLog{min-height:240px;max-height:65vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Runtime onboarding and mission handover reuse the existing dialog palette. */
+#adapterDialog,#handoverDialog{width:min(680px,calc(100vw - 36px));max-height:90vh;overflow:auto}
+#adapterDialog .check-line{display:flex;align-items:flex-start;gap:10px;margin:12px 0}
+#adapterDialog .check-line input{width:auto;flex:none;margin-top:5px}
+.handover-snapshot{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;padding:12px;border:1px solid #42606b;border-radius:8px;background:#101d25}
+#handoverContext{margin:12px 0}

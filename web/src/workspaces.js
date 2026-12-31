@@ -1,4 +1,13 @@
-export const runtimes = {claude:'Claude Code',codex:'Codex',opencode:'OpenCode'};
+const builtinRuntimes = {claude:'Claude Code',codex:'Codex',opencode:'OpenCode'};
+export const runtimes = Object.assign(Object.create(null),builtinRuntimes);
+export const runtimeId = value => typeof value==='string' && /^[a-z][a-z0-9-]{1,39}$/.test(value) && !['constructor','prototype'].includes(value);
+export function updateRuntimeCatalog(items){
+ for(const id of Object.keys(runtimes))if(!Object.hasOwn(builtinRuntimes,id))delete runtimes[id];
+ for(const item of items||[])if(item.enabled!==false && runtimeId(item.id) && !Object.hasOwn(runtimes,item.id))runtimes[item.id]=item.id;
+}
+export function rememberRuntimeIds(config){
+ for(const w of Array.isArray(config?.spaces)?config.spaces:[])for(const id of Array.isArray(w?.allowed)?w.allowed:[])if(runtimeId(id)&&!Object.hasOwn(runtimes,id))runtimes[id]=id;
+}
 const names = ['Luffy','Zoro','Nami','Usopp','Sanji','Chopper','Robin','Franky','Brook','Jinbe'];
 const roles = ['Captain','Architect','Business Analyst','QA Engineer','Frontend Engineer','Security Engineer','Researcher','Backend Engineer','Technical Writer','DevOps Engineer'];
 export const KEY = 'opw-config-v2';
@@ -8,7 +17,7 @@ export function fresh(name='New workspace',allowed=['codex','opencode'],id=uid()
  return {id,name,description:'',icon:'⚓',color:'#d5b779',archived:false,persistHistory:false,allowed:[...allowed],defaultRuntime:allowed[0],defaultModel:'',repositories:[],activeRepo:null,workers:names.map((name,i)=>({name,role:roles[i],instructions:i===0?'Discuss with Owner and plan delegation. Do not modify code.':'Work within assigned role.',runtime:allowed[0],model:'',enabled:true}))};
 }
 export function defaults(){
- return ['office','freelance','personal'].map((id,i)=>({...fresh(id[0].toUpperCase()+id.slice(1),i===0?Object.keys(runtimes):['codex','opencode'],id),icon:['🏢','💼','🏠'][i]}));
+ return ['office','freelance','personal'].map((id,i)=>({...fresh(id[0].toUpperCase()+id.slice(1),i===0?Object.keys(builtinRuntimes):['codex','opencode'],id),icon:['🏢','💼','🏠'][i]}));
 }
 export function normalize(raw) {
  if(!raw || typeof raw!=='object' || !clean(raw.name)) throw Error('Workspace name is required.');
@@ -34,6 +43,7 @@ export function load(storage) {
  let source;
  try {source=saved!==null?JSON.parse(saved):legacy!==null?{spaces:JSON.parse(legacy)}:{spaces:defaults()};} catch {throw Error('Stored configuration is invalid. Original data was not overwritten.');}
  if(!Array.isArray(source.spaces)) throw Error('Stored workspace list is invalid.');
+ rememberRuntimeIds(source);
  const spaces=source.spaces.map(normalize);
  if(new Set(spaces.map(w=>w.id)).size!==spaces.length) throw Error('Duplicate workspace IDs.');
  const active=spaces.filter(w=>!w.archived);

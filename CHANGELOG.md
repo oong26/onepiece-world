@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### v1.2.0-rc.1
+
+- Add a versioned local-process adapter SDK with Owner-reviewed, SHA-256-pinned executables, offline role probes, bounded JSON events, isolation and cancellation checks, and a deterministic example.
+- Add runtime registration, enable/disable/remove controls and persistent custom runtime selection in workspace policy.
+- Add Mission Board Captain handover preview, confirmation/cancellation, target eligibility, transferred context, active epoch and durable transfer history.
+- Preserve existing workers, task approvals and dialogue history through backend authority fencing and schema 2 migration.
+- Add SDK protocol and frontend state tests and a disposable browser acceptance fixture. Native macOS provider and browser acceptance remain outstanding; no stable v1.2.0 claim.
+
 ### v1.1.0-rc.2
 
 - Allow noninteractive Codex to deliver registered crew operations and worker reports to the World dispatcher, while preserving per-attempt Owner approval, capability scope, dependencies and mission-state checks.

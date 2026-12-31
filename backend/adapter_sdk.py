@@ -3,12 +3,15 @@ from collections.abc import Mapping
 import json
 import os
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 if __package__:
     from .runtimes import ADAPTER_API_VERSION, Event, RUNTIMES, Registry
+    from .local_adapter import check_manifest
 else:
     from runtimes import ADAPTER_API_VERSION, Event, RUNTIMES, Registry
+    from local_adapter import check_manifest
 
 
 class Reference:
@@ -64,6 +67,8 @@ def verify(manifest):
     if (not isinstance(name,str) or not re.fullmatch("[a-z][a-z0-9-]{1,39}", name)
             or name in RUNTIMES):
         raise ValueError("Reserved or invalid adapter ID")
+    if manifest.get("driver") == "local-process":
+        return check_manifest(manifest)
     captain = manifest.get("roles") == ["worker","captain"]
     expected = dict(id=name, manifestVersion=1, adapterApiVersion=ADAPTER_API_VERSION,
                     adapterVersion="1.0.0", driver="reference",
@@ -129,7 +134,31 @@ class Catalog(Mapping):
             raise ValueError("Adapter identity mismatch")
         return adapter
 
-    diagnostics = Registry.diagnostics
+    def diagnostics(self, enabled):
+        return [info for info in self.inventory(enabled) if info["enabled"]]
+
+    def inventory(self, enabled):
+        items = [dict(info, custom=False, enabled=True) for info in RUNTIMES.diagnostics(enabled)]
+        with self.store.db() as db:
+            rows = db.execute("SELECT id,manifest,enabled FROM adapters ORDER BY id").fetchall()
+        for name, raw, active in rows:
+            manifest = json.loads(raw)
+            info = dict(id=name, custom=True, enabled=bool(active), driver=manifest.get("driver"),
+                        version=manifest.get("adapterVersion"), installed=False, captain=False, worker=False)
+            if active and (enabled or manifest.get("driver")!="local-process"):
+                try:
+                    info.update(self[name].probe())
+                except (ValueError, OSError) as error:
+                    info["reason"] = str(error)
+            else:
+                info["reason"] = "Disabled by Owner"
+            if not enabled:
+                info.update(captain=False, worker=False)
+                if active: info["reason"] = "Execution disabled. Start with --enable-exec."
+            info.update(custom=True, enabled=bool(active), driver=manifest.get("driver"))
+            if manifest.get("executable"): info["executable"] = manifest["executable"]
+            items.append(info)
+        return items
 
     def change(self, q):
         if set(q) - {"action","trusted","id","manifest"}:
@@ -140,7 +169,18 @@ class Catalog(Mapping):
         with self.store.atomic() as db:
             if action == "register":
                 manifest = q.get("manifest")
-                name = verify(manifest).id
+                adapter = verify(manifest)
+                name = adapter.id
+                if manifest.get("driver") == "local-process":
+                    path = adapter.path.resolve()
+                    private = self.store.path.parent.resolve()
+                    # This executes only an explicitly trusted, pinned adapter.
+                    spaces = (self.store.get()["config"] or {}).get("spaces",[])
+                    if path.is_relative_to(private) or any(path.is_relative_to(Path(r["path"]).resolve()) for w in spaces for r in w["repositories"]):
+                        raise ValueError("Adapter must be outside registered checkout and private data")
+                    info = adapter.probe()
+                    if not info["worker"] or ("captain" in manifest["roles"] and not info["captain"]):
+                        raise ValueError(info["reason"])
                 if db.execute("SELECT 1 FROM adapters WHERE id=?", (name,)).fetchone():
                     raise ValueError("Duplicate adapter")
                 db.execute("INSERT INTO adapters VALUES(?,?,1)", (name,json.dumps(manifest)))

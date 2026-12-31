@@ -158,13 +158,20 @@ Raw Live terminal input does not register an owner request. If dispatch reports 
 | Codex | Read-only JSON execution and crew MCP | Workspace-write JSON execution |
 | OpenCode v2 | Standalone JSON output and validated tool turns | Standalone JSON execution |
 
-**v1.1.0-rc.2** requires macOS sandbox isolation for managed runs. The Runtimes page checks CLI versions, flags and local filesystem isolation. Authentication and model access are confirmed by the runtime. The candidate integrations still require authenticated end-to-end acceptance before release. See [acceptance checks](docs/ACCEPTANCE.md).
+**v1.2.0-rc.1** requires macOS sandbox isolation for managed runs. The Runtimes page checks CLI versions, flags and local filesystem isolation. Authentication and model access are confirmed by the runtime. The candidate integrations still require authenticated end-to-end acceptance before release. See [acceptance checks](docs/ACCEPTANCE.md).
 
 Each workspace, including Office, uses its saved runtime policy. Existing Office configurations keep their saved allowlist. Enable additional runtimes in Workspaces. The first crew slot owns Captain authority regardless of its display name or role label. New conversations retain a snapshot of the selected runtime, model and instructions.
 
 Managed runs use a disposable working directory for the Captain and an approved checkout for each worker. Standalone turns that return without explicitly finishing or registering child assignments wait for further owner input; cancel from Missions if starting a separate request. Keep the World data directory separate from the checkout. Captains read project documents via the scoped read_project_file tool (relative or in-project absolute paths, UTF-8, first 64 KiB, no symlinks or Git metadata). Owner-selected attachments can be read via read_attachment during the current turn; reattach for a later turn. These tools do not grant shell permission or write access. Large or binary files need a smaller text excerpt. The filesystem profile restricts writes to runtime scratch space and, for workers, the approved checkout with Git metadata protected. Provider credentials must be available to the isolated CLI. OpenCode uses an isolated XDG configuration and may require provider credentials in the environment. Confirm model and credential compatibility on a disposable repository.
 
 OpenCode uses a bounded JSON turn protocol through the same authenticated dispatcher because its standalone MCP discovery did not expose the configured server during local checks. Each tool request is validated before execution. An invalid response or interrupted turn requires owner reconciliation. The Mission Board records decisions and reviews. Worker launch approval expires after 24 hours and covers a single attempt. Codex managed runs explicitly allow the capability-scoped World MCP transport calls without a native interactive prompt. This lets the Captain submit pending assignments and questions to World; the Owner still approves worker launches and explicit decisions in Missions. Worker capabilities only permit recording their own result.
+
+### Runtime extensions and Captain handover (v1.2 RC)
+
+- Open **Runtimes → Register adapter** to register a deterministic reference fixture or an explicitly reviewed local-process SDK integration. The local executable must be in the trusted adapter directory and its SHA-256 must match. Registration checks the offline protocol and macOS isolation; it does not certify a production provider.
+- Enable the registered adapter in **Edit runtime policy** before assigning it. Disable/remove only after removing workspace references and resolving active missions.
+- Open the root request in **Missions → Handover Captain**. Select an eligible runtime/model, preview the canonical context, then confirm. Existing workers and their valid launch approvals remain intact. The old Captain is fenced after the transfer; history remains readable. A context change during preparation requires a fresh preview.
+- See the [SDK and local adapter guide](docs/adapter-sdk.md), including the test-only example, Owner token and migration instructions. The example is not a real provider.
 
 ## World and dialogue
 
@@ -213,7 +220,7 @@ onepiece-world/
 
 Default data directory: `~/.local/share/onepiece-world/`. Set `OPW_DATA` or `--data` for an alternative location. SQLite stores configuration, conversation mappings and durable mission records. Attachments, worktrees and private crew-run files are stored separately under the data directory.
 
-Stop the server, back up SQLite with the backup script, and copy attachments and worktrees separately. Upgrade a copy first using an isolated port and data directory. The v1.1.0 migration adds versioned session, event and decision tables while preserving existing IDs. Verify conversations, workspace policies and missions before restarting with the original data directory and browser origin. Existing managed Claude terminals are marked legacy. Start a new managed conversation for delegation. Review interrupted missions before continuing. To roll back, stop the new server and restore the matching database and file backups before starting the previous version. Keep one server per database. The backup script covers SQLite only; back up other data separately as needed. Browser-local dialogue history is origin-specific, so changing port or hostname does not migrate it automatically. Do not delete old data until the upgrade is verified.
+Stop the server, back up SQLite with the backup script, and copy attachments and worktrees separately. Upgrade a copy first using an isolated port and data directory. The v1.1.0 migration adds versioned session, event and decision tables while preserving existing IDs. v1.2.0 RC upgrades SQLite schema 1 to 2 and creates a private v1 recovery copy. See the [upgrade and recovery instructions](docs/adapter-sdk.md#sqlite-upgrade-from-v110-and-recovery). Verify conversations, workspace policies and missions before restarting with the original data directory and browser origin. Existing managed Claude terminals are marked legacy. Start a new managed conversation for delegation. Review interrupted missions before continuing. To roll back, stop the new server and restore the matching database and file backups before starting the previous version. Keep one server per database. The backup script covers SQLite only; back up other data separately as needed. Browser-local dialogue history is origin-specific, so changing port or hostname does not migrate it automatically. Do not delete old data until the upgrade is verified.
 
 ## Security
 
@@ -239,9 +246,9 @@ See [acceptance documentation](docs/ACCEPTANCE.md) and the [orchestration specif
 
 ## Project Status
 
-**OnePiece World v1.1.0-rc.2**
+**OnePiece World v1.2.0-rc.1**
 
-This release candidate adds runtime-independent Captain and crew orchestration.
+This release candidate adds the versioned local adapter SDK, runtime catalog management and Owner-approved Captain handover, built on runtime-independent orchestration. Native macOS provider handover and browser acceptance remain release gates.
 
 The platform features an interactive Thousand Sunny environment, dynamic world and crew animations, role-based task delegation, rich dialogue, workspace management, and human-in-the-loop approvals.
 

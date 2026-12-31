@@ -26,7 +26,7 @@ Only POST `/api/crew` uses `Authorization: Bearer <bridge-capability>` with the 
 
 ## Register the deterministic example
 
-Send the following JSON to POST `/api/runtimes` with the Owner headers above. Register only after reviewing the host driver. The service never loads code from a manifest.
+Send the following JSON to POST `/api/runtimes` with the Owner headers above. Register only after reviewing the host driver. The service never imports code from a manifest; a local-process driver can run only an explicitly Owner-reviewed, pinned executable through the managed sandbox.
 
 ```json
 {
@@ -44,15 +44,15 @@ Send the following JSON to POST `/api/runtimes` with the Owner headers above. Re
 }
 ```
 
-The worker-only variant requires `roles=["worker"]` and `permissions=[]`. IDs match `[a-z][a-z0-9-]{1,39}`. Every field and version must match the contract. Unknown fields, arguments, executable paths, environment variables and credentials are rejected. Future versions require explicit host support. No automatic conversion is performed.
+The worker-only variant requires `roles=["worker"]` and `permissions=[]`. IDs match `[a-z][a-z0-9-]{1,39}`. Every field and version must match the contract. For the reference driver, unknown fields, arguments, executable paths, environment variables and credentials are rejected. Future versions require explicit host support. No automatic conversion is performed.
 
 Registration returns `{"id":"example-agent","action":"register"}`. Built-in and duplicate IDs are rejected. The verifier checks the exact worker reply and completion, silence after cancellation and either the Captain list_crew request and completion or refusal to start a Captain. Catalog lookup repeats verification and checks the stored ID. Verification is automatic.
 
-GET `/api/runtimes` lists built-ins and enabled registrations. Check ID, version and reason. With execution off, diagnostics override both role flags to false. Add the ID to the workspace allowed runtimes before use. For disable, enable or remove, post the corresponding action with the ID and `trusted=true`. Remove policy references before disabling or removing. Complete active missions first. SQLite stores the manifest and the worker receives a pinned copy in its private attempt input. The standalone worker verifies it again before execution.
+GET `/api/runtimes` lists built-ins and enabled registrations; `GET /api/runtimes?catalog=1` also returns disabled registrations for settings. Check ID, version and reason. With execution off, diagnostics override both role flags to false. Add the ID to the workspace allowed runtimes before use. For disable, enable or remove, post the corresponding action with the ID and `trusted=true`. Remove policy references before disabling or removing. Complete active missions first. SQLite stores the manifest and the worker receives a pinned copy in its private attempt input. The standalone worker verifies it again before execution.
 
 ## Driver development
 
-Implement the managed lifecycle in `backend/adapter_sdk.py` against `RunRequest` and `Event` in `backend/runtimes.py`. Provide start, send, events, cancel, close and probe. Return stable message identities, one completion and bounded text. A missing completion means delivery is uncertain. Verify the driver against host-owned fixtures before admitting it. A new driver requires host code review and explicit integration in the SDK verifier. Never accept dynamic imports or commands from task input.
+Implement the managed lifecycle in `backend/adapter_sdk.py` against `RunRequest` and `Event` in `backend/runtimes.py`. Provide start, send, events, cancel, close and probe. Return stable message identities, one completion and bounded text. A missing completion means delivery is uncertain. Verify the driver against host-owned fixtures before admitting it. The local-process adapter below provides an alternative extension point without editing the orchestration core. Never accept dynamic imports or executable commands from task input.
 
 | Integration | Scope of evidence |
 | --- | --- |
@@ -60,6 +60,51 @@ Implement the managed lifecycle in `backend/adapter_sdk.py` against `RunRequest`
 | Claude, Codex, OpenCode | Existing CLI transports. Cross-runtime tests use fixtures. Live provider authentication, model compatibility, macOS sandbox and live handover remain release gates. |
 
 The reference Captain uses the structured JSON turn protocol. The dispatcher enforces the registered tool scope. The worker returns a fixture report for review without performing project work. Credentials belong in the existing provider authentication mechanism. Avoid secrets in dialogue and reports. Pattern-based redaction is incomplete.
+
+## Local-process adapter SDK 1.0
+
+For an actual extension, implement the local-process JSON contract, rather than modifying the orchestrator or importing plugin code into the host. Use Runtimes → Register adapter, choose the driver, ID, roles, absolute executable path and reviewed SHA-256, confirm the trust checkbox. The server requires execution enabled for local registration. The built-in reference (in-process) can be registered without execution, but cannot perform real tasks.
+
+Install a **reviewed local** executable directly in `~/.local/bin/opw-adapters`. Do not use a project checkout, downloaded unreviewed executable, symlink, or shared writable directory. The directory/file must be owned by the current user, and ancestors cannot be group/world writable. File size is limited to 16 MB, executable mode is required, and the reviewed digest is rechecked on probe and launch. Updating the file requires reviewing and registering it again after removing references to the old adapter.
+
+Example **test fixture only**:
+
+```sh
+mkdir -p ~/.local/bin/opw-adapters
+chmod 700 ~/.local/bin/opw-adapters
+# Inspect examples/local-adapter.py before installing.
+install -m 700 examples/local-adapter.py ~/.local/bin/opw-adapters/example-agent
+shasum -a 256 ~/.local/bin/opw-adapters/example-agent
+```
+
+Use a unique ID, actual absolute path and printed lowercase digest. Example manifest (placeholders):
+
+```json
+{
+  "manifestVersion": 1,
+  "adapterApiVersion": "1.0",
+  "adapterVersion": "1.0.0",
+  "id": "example-agent",
+  "driver": "local-process",
+  "executable": "/Users/you/.local/bin/opw-adapters/example-agent",
+  "sha256": "<64 lowercase hexadecimal digits>",
+  "roles": ["worker", "captain"],
+  "permissions": ["crew"]
+}
+```
+
+A worker-only registration uses roles ["worker"] and permissions []. The crew permission enables only the existing scoped Captain dispatcher operations, with mission/epoch validation, worker launch approvals and no direct capability token exposure. It does not grant Git access or Owner authority. No arbitrary argument strings or shell execution are supplied by World.
+
+The host invokes the executable with one fixed argument `--opw-adapter-v1`, one UTF-8 JSON line on stdin and newline-delimited JSON events on stdout. Request fields: protocol ("1.0"), mode ("probe" or "run"), role ("captain" or "worker"), model, prompt, project and scratch. The process must exit zero after a single completion. stderr is discarded; do not emit credentials. Probe has no network access, no provider credentials and a five-second timeout:
+
+- worker probe: message ID "probe", text "OPW SDK worker probe", then completion;
+- Captain probe: message ID "probe", text `{"action":"list_crew","arguments":{}}` (compact JSON), then completion.
+
+Run messages use `{"kind":"message","id":"unique-id","text":"..."}` and `{"kind":"completed"}`. Captain text follows the existing typed turn protocol: exactly one JSON action or final message per run; host passes validated tool results into the next invocation. During handover rehearsal return the required snapshot digest as plain text. Worker emits its honest final report for Captain review. No implicit task completion or automatic approval occurs.
+
+Input is bounded to 256 KiB encoded, events to 64 KiB each, total output to 512 KiB, at most 64 distinct messages, 15-minute run timeout. Oversized, malformed, duplicate or late events or nonzero exits fail closed. The host verifies role protocol and process cancellation offline. Runtime processes inherit the verified macOS filesystem sandbox, with scratch space for Captains and the approved checkout for workers; Git metadata and private World state remain protected. Only dedicated environment names prefixed `OPW_ADAPTER_<ID_UPPERCASE_WITH_HYPHENS_AS_UNDERSCORES>_` are forwarded for real runs, never in manifests, probe or event logs. Provider auth, dependencies and actual compatible reasoning/tool behavior are the adapter author's responsibility. Trusted code can still disclose data it is permitted to read; this is not a guarantee against malicious same-account code. Verify provider behavior and subprocess cleanup on macOS before production use.
+
+`examples/local-adapter.py` demonstrates the executable protocol without an AI provider. `tests/test_local_adapter.py` exercises schema/digest restrictions, malformed output and real subprocess transport using a test-only isolation wrapper. That wrapper is not a native sandbox test.
 
 ## Mission POST fields
 

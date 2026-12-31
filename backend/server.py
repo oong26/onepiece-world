@@ -409,9 +409,15 @@ def handler_for(app,port):
                     args=q.get("arguments",{})
                     require(isinstance(args,dict),"Invalid dispatcher arguments")
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
-                if u.path=="/api/health" and not mutate:return self.response({"version":"1.1.0-rc.2","hc":bool(app.core.binary),"execution":app.enabled})
-                if u.path=="/api/runtimes" and not mutate:return self.response(app.crew.adapters.diagnostics(app.enabled))
+                if u.path=="/api/health" and not mutate:return self.response({"version":"1.2.0-rc.1","hc":bool(app.core.binary),"execution":app.enabled})
+                if u.path=="/api/runtimes" and not mutate:
+                    inventory=getattr(app.crew.adapters,"inventory",None)
+                    if inventory and parse_qs(u.query).get("catalog")==["1"]:
+                        return self.response(inventory(app.enabled))
+                    return self.response(app.crew.adapters.diagnostics(app.enabled))
                 if u.path=="/api/runtimes" and mutate:
+                    if q.get("action")=="register" and isinstance(q.get("manifest"),dict) and q["manifest"].get("driver")=="local-process":
+                        app.execution()
                     with app.lock:return self.response(app.crew.adapters.change(q))
                 if u.path=="/api/state":
                     if mutate:

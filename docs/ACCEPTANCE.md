@@ -115,3 +115,17 @@ Before release, use a disposable Git checkout with harmless data and explicit au
   ```
 
   This fixture checks UI behavior with fake adapters, not authenticated macOS provider execution.
+
+
+## v1.2.0-rc.1 release gate
+
+- [x] Local-process manifest, pinned executable, bounded protocol and rejection tests (test-only subprocess wrapper, not macOS isolation).
+- [x] Frontend unit tests for custom catalog persistence, verified target selection and exact preview scope.
+- [ ] Browser workflow: register a reference adapter, disable/enable, allow in workspace, reload, preview/cancel/confirm handover, verify new Captain and history. Fixture: start `python3 tests/browser_v120_fixture.py /path/to/private-test-token-file` and run `node tests/browser-v120.cjs` with TEST_URL=http://127.0.0.1:18786, TEST_OWNER_TOKEN read privately from that file, Playwright and Chromium. This environment's Chromium launcher lacks its executable; the test has not passed here.
+- [ ] Real macOS sandbox verification and local SDK example as Captain and worker; verify executable changes/unavailable driver fail safely.
+- [ ] Authenticated Claude → Codex handover with an active worker; then OpenCode as source or destination. Verify late mutations, pending approvals, old/new histories and final result.
+- [ ] Rehearse migration and restore using a representative actual v1.1.0 backup.
+- [ ] Verify UI on desktop and narrow viewport, including handover cancellation, lost response, expired preview, stale scope, retry and restart.
+- [ ] Record tested native CLI versions and actual provider/SDK compatibility. The example is deterministic, not another live provider.
+
+Do not tag stable v1.2.0 until the outstanding release gates pass.

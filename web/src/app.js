@@ -5,7 +5,8 @@ import {crewActivity,needsAttention,activityLabels} from './activity.js';
 import {TerminalView} from './terminal-view.js';
 import {latestExcerpt,turnDelta,errorMessage,legacyMessages} from './dialogue.js';
 import {createWorld,sprite,spritesReady} from './world.js';
-import {runtimes,uid,fresh,normalize,load,save,duplicate,selectActive,resolveRepository,historyKey,exportConfig,importConfig} from './workspaces.js';
+import {handoverEligible, handoverPayload} from './runtime-settings.js';
+import {runtimes,uid,fresh,normalize,load,save,duplicate,selectActive,resolveRepository,historyKey,exportConfig,importConfig,updateRuntimeCatalog,rememberRuntimeIds} from './workspaces.js';
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
 const button=(text,action,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=action;return b;};
@@ -32,6 +33,13 @@ const api=async(path,data)=>{
  return body;
 };
 let revision=0, configTail=Promise.resolve(), backendReady=false;
+let runtimeInfo=[];
+async function refreshRuntimeCatalog(){
+ const rows=await api('runtimes?catalog=1');
+ runtimeInfo=rows;updateRuntimeCatalog(rows);rememberRuntimeIds(state);
+ $('status').textContent=rows.filter(x=>x.enabled!==false).map(x=>x.id+': '+(x.installed?'✓':'—')).join(' · ');
+ return rows;
+}
 try{
  const remote=await api('state');
  revision=remote.revision;
@@ -179,7 +187,7 @@ function openEditor(w){
  if(![...$('editIcon').options].some(o=>o.value===editing.icon))$('editIcon').add(new Option(editing.icon));
  $('persistHistory').checked=editing.persistHistory;$('editIcon').value=editing.icon;$('editColor').value=editing.color;
  $('editError').textContent='';$('allowed').replaceChildren();
- for(const [id,name] of Object.entries(runtimes)){const c=el('input');c.type='checkbox';c.value=id;c.checked=editing.allowed.includes(id);c.onchange=()=>syncRuntime();$('allowed').append(field(name,c));}
+ for(const [id,name] of Object.entries(runtimes)){if(runtimeInfo.some(r=>r.id===id&&r.enabled===false)&&!editing.allowed.includes(id))continue;const c=el('input');c.type='checkbox';c.value=id;c.checked=editing.allowed.includes(id);c.onchange=()=>syncRuntime();$('allowed').append(field(name,c));}
  $('defaultModel').value=editing.defaultModel;syncRuntime(editing.defaultRuntime);repoDraft=structuredClone(editing.repositories);renderRepos();$('editor').showModal();
 }
 function allowedValues(){return [...$('allowed').querySelectorAll('input:checked')].map(c=>c.value);}
@@ -316,7 +324,7 @@ $('send').onclick=async()=>{
  }
 };
 $('prompt').addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!$('send').disabled){e.preventDefault();$('send').click();}});
-let route='world',runtimeInfo=[];
+let route='world';
 const pages=['world','deck','workspaces','crew','runtimes','conversations','settings','setup','missions','shipyard','observatory'];
 $('workspacePage').append($('manager'));
 function renderCrewOverview(){
@@ -333,12 +341,56 @@ function runtimeStatus(id,captain){
  const role=captain?'Captain':'Crew';
  return [info.version,role+(info[captain?'captain':'worker']?' eligible':' unavailable'),info.reason].filter(Boolean).join(' · ');
 }
+let runtimeChangeBusy=false;
+async function runtimeMutation(data){
+ if(runtimeChangeBusy)return;
+ runtimeChangeBusy=true;renderRuntimes();
+ try{await ready();await api('runtimes',{...data,trusted:true});await refreshRuntimeCatalog();notice('Runtime catalog updated.');}
+ catch(e){notice(e.message);}
+ finally{runtimeChangeBusy=false;renderRuntimes();}
+}
 function renderRuntimes(){
  const area=$('runtimeOverview');area.replaceChildren();
- for(const [id,name] of Object.entries(runtimes)){const card=el('article',undefined,'ws-card');const detected=runtimeInfo.find(r=>r.id===id);card.append(el('h3',name),el('p',detected?(detected.installed?'Installed on this device':'Not detected'):'Detection unavailable','muted'),el('p',ws()?.allowed.includes(id)?'Allowed in current workspace':'Not allowed in current workspace','tag'));card.append(el('p',runtimeStatus(id,true),'muted'),el('p',runtimeStatus(id,false),'muted'));
- const assigned=ws()?.workers.filter(a=>a.enabled&&a.runtime===id)||[];for(const a of assigned)card.append(el('p',a.name+' — '+(a.model||(id===ws().defaultRuntime?ws().defaultModel:'')||'Default model')));area.append(card);}
- const edit=button('Edit runtime policy',()=>{const w=ws();if(w)openEditor(w);});edit.disabled=!ws()||activeRun(ws());area.append(edit);
+ const rows=[...runtimeInfo,...Object.keys(runtimes).filter(id=>!runtimeInfo.some(r=>r.id===id)).map(id=>({id}))];
+ for(const info of rows){
+  const {id}=info;const card=el('article',undefined,'ws-card');
+  card.append(el('h3',runtimes[id]||id),el('p',info.custom?'Custom · '+info.driver:'Built-in runtime','tag'),
+   el('p',info.enabled===false?'Disabled by Owner':info.installed?'Installed on this device':'Unavailable / not detected','muted'),
+   el('p',ws()?.allowed.includes(id)?'Allowed in current workspace':'Not allowed in current workspace','tag'));
+  if(info.executable)card.append(el('p',info.executable,'muted'));
+  card.append(el('p',runtimeStatus(id,true),'muted'),el('p',runtimeStatus(id,false),'muted'));
+  const assigned=ws()?.workers.filter(a=>a.enabled&&a.runtime===id)||[];
+  for(const a of assigned)card.append(el('p',a.name+' — '+(a.model||(id===ws().defaultRuntime?ws().defaultModel:'')||'Default model')));
+  if(info.custom){
+   const controls=el('div',undefined,'toolbar');
+   for(const action of [info.enabled?'disable':'enable','remove']){
+    const b=button(action[0].toUpperCase()+action.slice(1),()=>{if(confirm(action+' custom adapter '+id+'?'))runtimeMutation({action,id});},action==='remove'?'danger':undefined);b.disabled=runtimeChangeBusy;controls.append(b);
+   }card.append(controls);
+  }area.append(card);
+ }
+ const tools=el('div',undefined,'toolbar');
+ const refresh=button('Refresh runtime status',async()=>{try{await refreshRuntimeCatalog();renderRuntimes();}catch(e){notice(e.message);}});
+ const edit=button('Edit runtime policy',()=>{const w=ws();if(w)openEditor(w);});edit.disabled=!ws()||activeRun(ws());
+ const add=button('+ Register adapter',()=>{$('adapterError').textContent='';$('adapterTrust').checked=false;$('adapterDialog').showModal();});
+ add.disabled=runtimeChangeBusy;tools.append(refresh,edit,add);area.append(tools);
 }
+$('adapterForm').onsubmit=async e=>{
+ e.preventDefault();if(runtimeChangeBusy)return;
+ const driver=$('adapterDriver').value, captain=$('adapterCaptain').checked;
+ const manifest={id:$('adapterId').value.trim(),manifestVersion:1,adapterApiVersion:'1.0',adapterVersion:'1.0.0',driver,
+   permissions:captain?['list_crew']:[],roles:captain?['worker','captain']:['worker']};
+ if(!$('adapterTrust').checked){$('adapterError').textContent='Explicit Owner trust is required.';return;}
+ if(driver==='local-process'){
+  manifest.executable=$('adapterExecutable').value.trim();
+  manifest.sha256=$('adapterDigest').value.trim();
+  manifest.permissions=captain?['crew']:[]; // expands only to host-owned scoped operations
+ }
+ runtimeChangeBusy=true;$('registerAdapter').disabled=true;$('adapterError').textContent='';
+ try{await ready();await api('runtimes',{action:'register',trusted:true,manifest});await refreshRuntimeCatalog();$('adapterDialog').close();renderRuntimes();}
+ catch(e){$('adapterError').textContent=e.message;}
+ finally{runtimeChangeBusy=false;$('registerAdapter').disabled=false;}
+};
+$('adapterDriver').onchange=()=>{$('adapterExecutableFields').hidden=$('adapterDriver').value!=='local-process';};
 function renderOnboarding(){
  const w=ws(),area=$('setupChecklist');area.replaceChildren();
  const steps=[['Workspace',!!w,'Choose or create a workspace.',()=>{location.hash='/workspaces';}],['Repository',!!repo(),'Add an absolute directory in workspace settings.',()=>{if(w)openEditor(w);else location.hash='/workspaces';}],['Crew',!!w?.workers.some(a=>a.enabled),'Review identities, roles and enabled crew.',()=>{location.hash='/crew';}],['Runtime',!!w?.allowed.some(id=>runtimeInfo.some(r=>r.id===id&&r.installed)),'Choose a detected runtime and review model assignments.',()=>{location.hash='/runtimes';}]];
@@ -806,6 +858,76 @@ $('roomForm').onsubmit=async(e)=>{
  }catch(error){$('roomWizardError').textContent=error.message+(mode==='agent'?' — if launch was uncertain, inspect existing sessions before retrying.':'');}
  finally{submit.disabled=false;}
 };
+let handoverState=null;
+function handoverControls(){
+ const hs=handoverState;
+ $('previewHandover').disabled=!hs||hs.busy||!!hs.ticket||!$('handoverRuntime').value;
+ $('confirmHandover').disabled=!hs?.ticket||hs.busy;
+ $('handoverRuntime').disabled=!!hs?.ticket||!!hs?.busy;
+ $('handoverModel').disabled=!!hs?.ticket||!!hs?.busy;
+ $('cancelHandover').disabled=!!hs?.canceling;
+}
+async function openHandover(w,m,rows){
+ if($('handoverDialog').open)return;
+ handoverState={scope:{workspace:w.id,repo:m.repo,id:m.id,source:m.address,epoch:m.epoch},busy:true};
+ $('handoverSource').textContent=w.name+' · '+m.title+' · '+(runtimes[m.runtime]||m.runtime||'Current Captain')+' · epoch '+m.epoch;
+ $('handoverSummary').textContent='Checking runtime eligibility…';$('handoverError').textContent='';
+ $('handoverContext').hidden=true;$('handoverContext').open=false;$('handoverSnapshot').textContent='';
+ $('handoverRuntime').replaceChildren();$('handoverDialog').showModal();handoverControls();
+ try{
+  await refreshRuntimeCatalog();
+  const eligible=handoverEligible(w,runtimeInfo);
+  $('handoverRuntime').replaceChildren(...eligible.map(r=>new Option(runtimes[r.id]||r.id,r.id)));
+  const preferred=eligible.find(r=>r.id!==m.runtime)||eligible[0];
+  $('handoverRuntime').value=preferred?.id||'';
+  $('handoverModel').value=preferred?defaultModel(w,w.workers[0],preferred.id)||'':'';
+  const children=rows.filter(x=>x.parent===m.id);
+  $('handoverSummary').textContent=eligible.length
+   ? children.filter(x=>['running','dispatching'].includes(x.status)).length+' active workers · '+children.filter(x=>x.status==='approval').length+' pending worker approvals. Preview checks the mission state. Confirming may incur provider usage.'
+   : 'No eligible Captain runtime in this workspace. Check Runtime Settings and enable execution.';
+ }catch(e){$('handoverError').textContent=e.message;}
+ finally{if(handoverState){handoverState.busy=false;handoverControls();}}
+}
+$('handoverRuntime').onchange=()=>{const w=state.spaces.find(w=>w.id===handoverState?.scope.workspace);if(w)$('handoverModel').value=defaultModel(w,w.workers[0],$('handoverRuntime').value)||'';};
+$('previewHandover').onclick=async()=>{
+ const hs=handoverState;if(!hs||hs.busy||hs.ticket)return;hs.busy=true;handoverControls();$('handoverError').textContent='';
+ try{await ready();const target={runtime:$('handoverRuntime').value,model:$('handoverModel').value.trim()};
+  const res=await api('missions',handoverPayload(hs.scope,target,'handover_preview'));
+  hs.target={runtime:res.runtime,model:res.model};hs.ticket=res.ticket;
+  $('handoverSnapshot').textContent=JSON.stringify(res.context,null,2);$('handoverContext').hidden=false;
+  $('handoverSummary').textContent='Preview ready. Review the snapshot and confirm within five minutes. Old authority is fenced only when confirmation starts; workers continue. Changes may require a new preview.';
+ }catch(e){$('handoverError').textContent=e.message;}
+ finally{hs.busy=false;handoverControls();}
+};
+$('confirmHandover').onclick=async()=>{
+ const hs=handoverState;if(!hs?.ticket||hs.busy)return;
+ hs.busy=true;handoverControls();$('handoverError').textContent='';$('handoverSummary').textContent='Preparing target Captain. Waiting for acknowledgement and atomic authority transfer…';
+ try{
+  const result=await api('missions',handoverPayload(hs.scope,hs.target,'handover_confirm',hs.ticket));
+  if(result.status==='committed'&&result.address){
+   if(handoverState!==hs){await renderMissions();return;}
+   handoverState=null;$('handoverDialog').close();notice('Captain handover completed · epoch '+result.epoch);
+   await renderMissions();
+   if(ws()?.id===hs.scope.workspace){history.pushState(null,'','#/world');navigate();await openDeckConversation(hs.scope.workspace,hs.scope.repo,0,result.address,'launched');}
+  }else if(handoverState===hs){$('handoverError').textContent='Transfer '+result.status+'. Refresh mission state before retrying.';}
+ }catch(e){if(handoverState===hs)$('handoverError').textContent=e.message+' — check transfer history before retrying.';}
+ finally{hs.busy=false;handoverControls();await renderMissions();}
+};
+async function cancelHandover(){
+ const hs=handoverState;if(!hs||hs.canceling)return;
+ // A preview in flight may create a ticket, so wait for the response before closing.
+ if(hs.busy&&!hs.ticket)return;
+ hs.canceling=true;handoverControls();
+ try{if(hs.ticket){
+  const res=await api('missions',handoverPayload(hs.scope,hs.target,'handover_cancel',hs.ticket));
+  if(res.status!=='canceled'&&res.status!=='failed'&&res.status!=='interrupted'){ $('handoverError').textContent='Transfer '+res.status+'. Check mission history.';return;}
+ }
+ handoverState=null;$('handoverDialog').close();await renderMissions();
+ }catch(e){$('handoverError').textContent=e.message;}
+ finally{hs.canceling=false;handoverControls();}
+}
+$('cancelHandover').onclick=cancelHandover;$('handoverClose').onclick=cancelHandover;
+$('handoverDialog').oncancel=e=>{e.preventDefault();cancelHandover();};
 let missionGeneration=0;
 async function renderMissions(){
  const w=ws();const area=$('missionList');const generation=++missionGeneration;
@@ -834,6 +956,24 @@ async function renderMissions(){
      }));
      for(const decision of m.decisions||[]){
       if(decision.status!=='pending')card.append(el('p',decision.action+' · '+decision.status,'muted'));
+     }
+     const root=m.parent?rows.find(x=>x.id===m.parent):m;
+     if(root?.kind==='request'){
+      card.append(el('p','Active Captain · '+(runtimes[root.runtime]||root.runtime||'Unknown runtime')+' · epoch '+root.epoch,'muted'));
+      if(!m.parent){
+       for(const t of m.transfers||[])card.append(el('p','Handover · '+(runtimes[t.runtime]||t.runtime)+' · '+t.status+' · epoch '+t.epoch,'muted'));
+       if(['coordinating','waiting','reviewing','needs_input','approval'].includes(m.status)){
+        const preparing=m.transfers?.find(t=>t.status==='preparing');
+        const b=button('Handover Captain',()=>openHandover(w,m,rows));b.disabled=!!preparing;card.append(b);
+        if(preparing)card.append(el('p','Handover in progress','muted'));
+        for(const t of (m.transfers||[]).filter(t=>['pending','preparing'].includes(t.status))){
+         card.append(button('Cancel transfer '+t.id.slice(0,8),async()=>{
+          if(!confirm('Cancel this transfer?'))return;
+          try{await ready();const r=await api('missions',{action:'handover_cancel',workspace:w.id,repo:m.repo,id:m.id,source:t.source,epoch:t.epoch,runtime:t.runtime,model:t.model,ticket:t.id});notice('Transfer '+r.status);await renderMissions();}catch(e){notice(e.message);}
+         },'danger'));
+        }
+       }
+      }
      }
      if(m.parent)card.append(el('p','Captain request · '+m.parent.slice(0,8)+(m.address?' · '+m.address:''),'muted'));
      if(m.events?.length)card.append(el('p',m.events.map(e=>e.status).join(' → '),'muted'));
@@ -917,7 +1057,7 @@ function selectWorldCrew(i){
 }
 const worldView=createWorld($('world'),selectWorldCrew,()=>ws()?.workers||[],()=>selected,i=>currentActivity(i),name=>{$('shipName').textContent=name;},openAttention);
 setInterval(()=>$('clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),1000);
-api('runtimes').then(a=>{runtimeInfo=a;$('status').textContent=a.map(x=>x.id+': '+(x.installed?'✓':'—')).join(' · ');if(route==='runtimes')renderRuntimes();if(route==='setup')renderOnboarding();renderDialogueControls();}).catch(()=>{$('status').textContent='Runtime detection unavailable';});
+refreshRuntimeCatalog().then(()=>{if(route==='runtimes')renderRuntimes();if(route==='setup')renderOnboarding();renderDialogueControls();}).catch(()=>{$('status').textContent='Runtime detection unavailable';});
 if(!storageFailed)commit(state);if(firstLaunch&&!location.hash)history.replaceState(null,'','#/setup');navigate();spritesReady.then(()=>{$('attentionList').dataset.signature='';render();});
 
 let previewScope=null,previewText='',previewSource=false,previewGeneration=0;

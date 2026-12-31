@@ -220,7 +220,9 @@ class Store:
     def missions(self,workspace):
         with self.db() as db:
             db.row_factory=sqlite3.Row
-            missions={r["id"]:dict(r) for r in db.execute("SELECT * FROM missions WHERE workspace=? ORDER BY created DESC,rowid DESC",(workspace,))}
+            missions={r["id"]:dict(r) for r in db.execute("""SELECT m.*,c.runtime,c.model FROM missions m
+                LEFT JOIN conversations c ON c.address=m.address AND c.workspace=m.workspace AND c.repo=m.repo
+                WHERE m.workspace=? ORDER BY m.created DESC,m.rowid DESC""",(workspace,))}
             for event in db.execute("SELECT e.* FROM mission_events e JOIN missions m ON m.id=e.mission WHERE m.workspace=? ORDER BY e.seq",(workspace,)):
                 missions[event["mission"]].setdefault("events",[]).append({"status":event["status"],"created":event["created"]})
             for decision in db.execute("""SELECT d.* FROM decisions d JOIN missions m ON m.id=d.mission

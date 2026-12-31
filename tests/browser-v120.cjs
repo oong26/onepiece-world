@@ -1,0 +1,56 @@
+const assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const base=new URL(process.env.TEST_URL);
+const token=process.env.TEST_OWNER_TOKEN;
+delete process.env.TEST_OWNER_TOKEN;
+(async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
+ try {
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',d=>{
+   if(new URL(page.url()).origin!==base.origin)return d.dismiss();
+   if(d.type()==='prompt'&&d.message()==='Paste the Owner token from the credential file shown at server startup.')return d.accept(token);
+   return d.type()==='confirm'?d.accept():d.dismiss();
+  });
+  await page.goto(new URL('/#/runtimes',base).href);
+  await page.getByRole('button',{name:'+ Register adapter'}).click();
+  await page.fill('#adapterId','browser-sample');
+  await page.check('#adapterCaptain');
+  await page.check('#adapterTrust');
+  await page.click('#registerAdapter');
+  await page.waitForFunction(()=>document.querySelector('#runtimeOverview').textContent.includes('browser-sample'));
+  const card=page.locator('#runtimeOverview article').filter({hasText:'browser-sample'});
+  await card.getByRole('button',{name:'Disable'}).click();
+  await card.getByRole('button',{name:'Enable'}).waitFor();
+  await card.getByRole('button',{name:'Enable'}).click();
+  await card.getByRole('button',{name:'Disable'}).waitFor();
+  await page.getByRole('button',{name:'Edit runtime policy'}).click();
+  await page.locator('#allowed input[value="browser-sample"]').check();
+  await page.locator('#workspaceForm button[type=submit]').click();
+  await page.waitForFunction(()=>!document.querySelector('#editor').open);
+  await page.reload();
+  await page.waitForFunction(()=>document.querySelector('#runtimeOverview').textContent.includes('browser-sample'));
+  assert.ok((await card.innerText()).includes('Allowed in current workspace'));
+  await page.evaluate(()=>location.hash='/missions');
+  await page.getByRole('button',{name:'Handover Captain'}).click();
+  await page.selectOption('#handoverRuntime','codex');
+  await page.click('#previewHandover');
+  await page.waitForFunction(()=>!document.querySelector('#confirmHandover').disabled);
+  assert.ok((await page.locator('#handoverSnapshot').textContent()).includes('Fixture handover'));
+  await page.click('#cancelHandover');
+  await page.waitForFunction(()=>!document.querySelector('#handoverDialog').open);
+  await page.getByRole('button',{name:'Handover Captain'}).click();
+  await page.selectOption('#handoverRuntime','codex');
+  await page.click('#previewHandover');
+  await page.waitForFunction(()=>!document.querySelector('#confirmHandover').disabled);
+  await page.click('#confirmHandover');
+  await page.waitForFunction(()=>!document.querySelector('#handoverDialog').open);
+  await page.waitForFunction(()=>document.querySelector('#conversationPicker').selectedOptions[0]?.textContent.includes('Codex'));
+  await page.evaluate(()=>location.hash='/missions');
+  await page.waitForFunction(()=>document.querySelector('#missionList').textContent.includes('Handover · Codex · committed'));
+  assert.ok((await page.locator('#missionList').innerText()).includes('epoch 2'));
+  assert.deepEqual(errors,[]);
+  console.log('v1.2 browser: register/disable/enable, policy persistence, preview/cancel/confirm, new Captain binding, durable history passed.');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
