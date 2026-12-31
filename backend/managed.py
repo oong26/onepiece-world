@@ -8,6 +8,7 @@ import uuid
 
 from .runtimes import RunRequest
 from .crew_bridge import FIELDS
+from .files import read_scoped_text
 
 
 class Managed:
@@ -17,6 +18,7 @@ class Managed:
         self.running = {}
         self.issues = {}
         self.turns = {}
+        self.attachments = {}
         # A vanished process never implies successful delivery or permission to retry.
         with self.store.db() as db:
             db.execute("""UPDATE missions SET status='uncertain',note='Interrupted Captain turn. Inspect results before proceeding.'
@@ -64,7 +66,15 @@ class Managed:
         return {"address": addr, "cwd": directory, "program": member["runtime"], "managed": True,
                 "status": "working" if addr in self.running else "idle", "error": self.issues.get(addr, "")}
 
-    def send(self, addr, mission, prompt, owner=None):
+    def read_attachment(self, addr, value):
+        # Only server-created references explicitly supplied for this turn.
+        matches=[item for item in self.attachments.get(addr,()) if value in (item["name"],item["path"])]
+        if len(matches)!=1:
+            raise ValueError("Attachment not selected for this turn or name is ambiguous")
+        path=Path(matches[0]["path"])
+        return read_scoped_text(path.parent,path.name)
+
+    def send(self, addr, mission, prompt, owner=None, attachments=()):
         from .orchestration import POLICY, redact_report
         session = self.get(addr)
         member = session["member"]
@@ -93,19 +103,24 @@ class Managed:
                               "member":member,"recent":history[::-1]}, ensure_ascii=False)
         excluded = self.crew.excluded_projects(session["directory"])
         turn_tools = getattr(adapter,"turn_tools",False) is True
-        instructions = "Use the crew MCP tools."
+        instructions = ("Use the crew MCP tools. Your working directory is a disposable scratch directory, "
+                        "not the project. Read repository files with read_project_file using their relative "
+                        "or project-absolute paths. Use read_attachment for the exact owner-selected attachment "
+                        "name or path. Do not request elevated shell permissions to read these files.")
         if turn_tools:
             cfg.unlink()
             instructions = ("Return exactly one JSON object per turn, without Markdown. "
                             "Use {\"action\":\"tool_name\",\"arguments\":{...}} to invoke a tool or "
                             "{\"message\":\"text\"} to stop and reply. A tool result will be supplied in the next turn. "
-                            "Tool schemas: "+json.dumps(FIELDS))
+                            "Your working directory is scratch, not the project. Use read_project_file "
+                            "and read_attachment as appropriate. Tool schemas: "+json.dumps(FIELDS))
         request = RunRequest(Path(session["directory"]), folder/"scratch", member["model"],
                              POLICY+"\n"+instructions+" Project is read-only.\n"+context+"\n"+prompt,
                              None if turn_tools else cfg, private=self.store.path.parent, excluded=excluded)
         self.issues.pop(addr, None)
         self.running[addr] = None
         self.turns[addr] = run
+        self.attachments[addr] = tuple(attachments)
 
         def execute():
             handle = None
@@ -133,6 +148,8 @@ class Managed:
                                 record("message", redact_report(event.text), "message:"+event.identity)
                         elif event.kind == "tools_ready":
                             record("tools_ready")
+                        elif event.kind == "tool":
+                            record("tool",redact_report(event.text),"runtime-tool:"+event.identity)
                         elif event.kind == "completed":
                             complete = True
                     if not complete:
@@ -148,7 +165,12 @@ class Managed:
                     with self.crew.app.lock:
                         if self.turns.get(addr)!=run:
                             return
-                        result=self.crew.call(token,reply["action"],reply["arguments"])
+                        try:
+                            result=self.crew.call(token,reply["action"],reply["arguments"])
+                        except ValueError as exc:
+                            if reply["action"] not in ("read_project_file","read_attachment"):
+                                raise
+                            result={"error":str(exc)}
                     record("tool",reply["action"],"tool:"+str(step))
                     if result and isinstance(result,dict) and result.get("status") in ("approval","needs_input","completed","failed"):
                         break
@@ -168,15 +190,22 @@ class Managed:
                         outcome,error="error","Runtime cleanup failed"
                 with self.crew.app.lock:
                     if self.turns.get(addr) == run:
-                        self.turns.pop(addr)
-                        self.running.pop(addr)
                         if error:
                             self.issues[addr] = error
                             current = self.store.mission(mission)
                             if current and current["status"] not in ("failed","completed","canceled","approval"):
                                 self.store.transition(mission, current["status"], "uncertain", error)
+                        else:
+                            current=self.store.mission(mission)
+                            if current and current["status"]=="coordinating" and not self.crew.rows("SELECT id FROM missions WHERE parent=?", (mission,)):
+                                # A normal process exit is not proof of mission completion.
+                                # Allow the owner to clarify instead of locking Dialogue.
+                                self.store.transition(mission,"coordinating","needs_input","Captain turn ended without closing the request. Continue in Dialogue or cancel in Missions.")
                         record(outcome, error)
                         self.revoke(addr)
+                        self.turns.pop(addr)
+                        self.attachments.pop(addr,None)
+                        self.running.pop(addr)
                 shutil.rmtree(folder, ignore_errors=True)
 
         threading.Thread(target=execute, daemon=True).start()
@@ -207,6 +236,7 @@ class Managed:
             return
         handle = self.running.pop(addr)
         self.turns.pop(addr)
+        self.attachments.pop(addr,None)
         self.revoke(addr)
         if handle:
             self.crew.adapters[self.get(addr)["member"]["runtime"]].cancel(handle)

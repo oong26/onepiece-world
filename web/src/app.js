@@ -303,7 +303,7 @@ $('send').onclick=async()=>{
   drafts.delete(k);if(k===key())$('prompt').value='';
   views.set(k,{type:'WAITING FOR AGENT',text:'Instruction submitted. Waiting for live terminal output…'});
  }catch(e){
-  pending.delete(k);views.set(k,{type:'ERROR',text:e.message+(submitted?' — check the terminal before resending.':'')});
+  pending.delete(k);views.set(k,{type:'ERROR',text:e.message+(submitted?(activeStructured()?' — review Missions and the run log before resending.':' — check the terminal before resending.'):'')});
  }finally{
   running.delete(k);saveHistory();render();if(route==='workspaces')renderManager();
   if(k===key())statusSession(true);
@@ -377,20 +377,36 @@ function ctx(action,extra={}){
 }
 let terminalKey=null, polling=false, sessionBusy=false, requestGeneration=0, folderState=null;
 let keyBusy=false,keyPanelManual=false,launchScope=null;
-let terminalMode=false;
+let terminalMode=false,runLogMode=false;
+const runLogs=new Map();
+function activeStructured(){
+ const c=(conversationLists.get(scope())||[]).find(x=>x.address===activeAddress());
+ return !!(c?.managed||c?.structured);
+}
+function renderRunLog(k,status){
+ const log=$('runLog'),lines=runLogs.get(k)||[];
+ const content=lines.join('\n')||'No structured events recorded yet.';
+ if(log.textContent!==content){
+  const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<36;
+  log.textContent=content;if(bottom)log.scrollTop=log.scrollHeight;
+ }
+ $('runLogStatus').textContent='Read-only · '+(status||'checking');
+}
 const terminalView=new TerminalView(api,ready,$('xtermHost'),$('liveTerminalStatus'),()=>renderDialogueControls());
-function leaveTerminal(){terminalMode=false;if(terminalView.attached||terminalView.ended)terminalView.detach();$('chatPane').hidden=false;$('liveTerminalPane').hidden=true;}
+function leaveTerminal(){terminalMode=false;runLogMode=false;if(terminalView.attached||terminalView.ended)terminalView.detach();$('chatPane').hidden=false;$('liveTerminalPane').hidden=true;$('runLogPane').hidden=true;}
 function switchMode(on){
  if(on&&!activeAddress())return;
- terminalMode=on;$('chatPane').hidden=on;$('liveTerminalPane').hidden=!on;
- if(!on){terminalView.detach();statusSession(true);}
+ runLogMode=on&&activeStructured();
+ terminalMode=on;$('chatPane').hidden=on;$('liveTerminalPane').hidden=!on||runLogMode;
+ $('runLogPane').hidden=!runLogMode;
+ if(!on||runLogMode){terminalView.detach();statusSession(true);}
  renderDialogueControls();
 }
 const liveKeys={'ctrl+c':'\x03','ctrl+d':'\x04','ctrl+r':'\x12',up:'\x1b[A',down:'\x1b[B',left:'\x1b[D',right:'\x1b[C',pageup:'\x1b[5~',pagedown:'\x1b[6~',esc:'\x1b',tab:'\t',enter:'\r',backspace:'\x7f',slash:'/'};
 $('liveKeyTools').querySelectorAll('button').forEach(b=>b.onclick=()=>{const k=b.dataset.byte;if(['ctrl+c','ctrl+d'].includes(k)&&!confirm('Send '+k+' to the live terminal? This may interrupt or exit work.'))return;terminalView.input(liveKeys[k]);});
 $('chatMode').onclick=()=>switchMode(false);
 $('terminalMode').onclick=()=>switchMode(true);
-$('connectTerminal').onclick=()=>{if(activeAddress())terminalView.connect(ctx('open',{conversation:activeAddress()}));};
+$('connectTerminal').onclick=()=>{if(activeAddress()&&!activeStructured())terminalView.connect(ctx('open',{conversation:activeAddress()}));};
 $('disconnectTerminal').onclick=()=>terminalView.detach();
 window.addEventListener('pagehide',()=>terminalView.detach());
 function defaultModel(w,a,runtime){
@@ -427,8 +443,11 @@ function renderDialogueControls(){
  $('chatMode').setAttribute('aria-pressed',String(!terminalMode));$('terminalMode').setAttribute('aria-pressed',String(terminalMode));
  if(!addr&&selected===0)$('conversationRuntime').textContent=runtimeStatus($('launchRuntime').value,true);
  if(conversation?.structured)$('conversationRuntime').textContent=actualLabel+' · Structured worker report';
- $('terminalMode').disabled=!addr||sessionBusy||managed;
- $('connectTerminal').disabled=!addr||terminalView.attached;
+ $('terminalMode').textContent=managed?'Live run log':'Live terminal';
+ $('terminalMode').title=managed?'Read-only log of structured runtime events':'Connect to the interactive Herdr terminal';
+ $('terminalMode').disabled=!addr||sessionBusy;
+ if(runLogMode)renderRunLog(k,conversation?.status);
+ $('connectTerminal').disabled=!addr||terminalView.attached||managed;
  $('disconnectTerminal').disabled=!terminalView.attached;
  const unavailable=list.find(c=>c.address===addr)?.status;
  $('activity').dataset.status=unavailable||'unassigned';if(addr)$('activity').textContent=(activityLabels[unavailable]||'Checking')+' · '+actualLabel;
@@ -437,7 +456,7 @@ function renderDialogueControls(){
  const historyRequired=!!w&&selected===0&&!w.persistHistory;
  $('captainHistoryNotice').hidden=!historyRequired;
  $('captainHistorySettings').disabled=sessionBusy||!!(w&&activeRun(w));
- $('captainTerminalNotice').hidden=!(terminalMode&&selected===0&&conversation?.dispatcher);
+ $('captainTerminalNotice').hidden=!(terminalMode&&!runLogMode&&selected===0&&conversation?.dispatcher);
  $('send').disabled=!allowed||conversation?.structured||conversation?.legacy||(managed&&unavailable==='working')||terminalMode||blocked||keyBusy||busy(selected)||pending.has(k)||historyRequired;
  $('prompt').placeholder=historyRequired?'Enable workspace history before sending a Captain request.':blocked?'Answer the terminal question using the controls above…':'Give your crew an instruction...';
  $('toggleKeys').disabled=!allowed||managed;
@@ -521,12 +540,20 @@ async function replayManaged(k,request,row){
  for(const event of data.events){
   if(event.seq<=after)continue;
   after=event.seq;
+  if(event.kind!=='owner'){
+   const log=runLogs.get(k)||[];
+   const when=new Date(event.created*1000).toLocaleTimeString();
+   const body=event.body||'';
+   const kind=event.kind==='message'?'ASSISTANT':event.kind.toUpperCase();
+   log.push('['+when+'] '+kind+(body?' · '+body:''));
+   runLogs.set(k,log.slice(-300));
+  }
   if(event.kind==='owner'||event.kind==='message'){
    list.push({role:event.kind==='owner'?'owner':'agent',text:event.body,at:event.created*1000,structured:true});
   }
   if(event.kind==='error')views.set(k,{type:'ERROR',text:event.body});
   if(event.kind==='started')views.set(k,{type:'CAPTAIN',text:'Working…'});
-  if(event.kind==='completed')views.set(k,{type:'CAPTAIN',text:'Turn complete. Review pending decisions in Missions.'});
+  if(event.kind==='completed')views.set(k,{type:'CAPTAIN',text:'Turn complete. Continue in Dialogue if input is needed, or review the mission in Missions.'});
   if(event.kind==='canceled')views.set(k,{type:'CAPTAIN',text:'Turn canceled.'});
  }
  eventCursors.set(k,after);messages.set(k,list);
@@ -536,7 +563,7 @@ async function replayManaged(k,request,row){
 }
 async function statusSession(read=false){
  const sc=scope(),k=key(),addr=activeAddress();
- if(!repo()||!addr||sessionBusy||terminalMode||running.has(k)||observing.has(k))return;
+ if(!repo()||!addr||sessionBusy||(terminalMode&&!runLogMode)||running.has(k)||observing.has(k))return;
  observing.add(k);
  const request=ctx('status',{conversation:addr});
  try{
@@ -553,7 +580,7 @@ async function statusSession(read=false){
   const data=await api('session',{...request,action:'read'});if(k!==key())return;
   const output=String(data.output||'');screens.set(k,output);$('terminalOutput').hidden=false;$('terminalOutput').textContent=output;
   observeTurn(k,row,output);renderDialogueControls();
- }catch(e){if(k===key()){const item=(conversationLists.get(sc)||[]).find(c=>c.address===addr);if(item)item.status='unverified';$('sessionStatus').textContent=e.message;$('send').disabled=true;$('toggleKeys').disabled=true;$('terminalKeyboard').querySelectorAll('button').forEach(b=>b.disabled=true);$('sendRaw').disabled=true;}}
+ }catch(e){if(k===key()){if(runLogMode)$('runLogStatus').textContent='Unavailable · '+e.message;const item=(conversationLists.get(sc)||[]).find(c=>c.address===addr);if(item)item.status='unverified';$('sessionStatus').textContent=e.message;$('send').disabled=true;$('toggleKeys').disabled=true;$('terminalKeyboard').querySelectorAll('button').forEach(b=>b.disabled=true);$('sendRaw').disabled=true;}}
  finally{observing.delete(k);}
 }
 $('conversationPicker').onchange=async e=>{

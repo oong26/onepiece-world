@@ -312,6 +312,8 @@ class Claude(CLI):
             for index, block in enumerate(message["content"]):
                 if block["type"] == "text":
                     yield Event("message", block["text"], f"{message['id']}:{index}")
+                elif block["type"] == "tool_use":
+                    yield Event("tool", "Tool invoked: "+str(block.get("name","tool"))[:120], f"{message['id']}:{index}")
         elif item.get("type") == "result":
             if item.get("is_error"):
                 raise ValueError(classify(str(item.get("result", ""))))
@@ -354,6 +356,10 @@ class Codex(CLI):
             part = item["item"]
             if part["type"] == "agent_message":
                 yield Event("message", part["text"], part["id"])
+            elif part["type"] == "mcp_tool_call":
+                yield Event("tool", "MCP tool: "+str(part.get("tool","tool"))[:120], part["id"])
+            elif part["type"] == "command_execution":
+                yield Event("tool", "Command execution completed (exit: "+str(part.get("exit_code","unknown"))[:20]+")", part["id"])
         elif item.get("type") == "turn.completed":
             yield Event("completed")
         elif item.get("type") == "error":

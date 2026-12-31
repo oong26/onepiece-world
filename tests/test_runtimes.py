@@ -1,4 +1,6 @@
+import base64
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -149,6 +151,75 @@ class RuntimeTests(unittest.TestCase):
         for invalid in ('{"action":"write","arguments":{}}','{"action":"list_crew","arguments":{"workspace":"other"}}'):
             with self.assertRaises(ValueError):
                 self.app.crew.managed.parse_turn(invalid)
+
+
+    def test_managed_scoped_file_access_and_current_attachment(self):
+        self.workspace["allowed"]=list(RUNTIMES)
+        self.store.put(validate(self.config),0)
+        docs=self.repo/"docs"/"requirements"
+        docs.mkdir(parents=True)
+        target=docs/"requirement-v1.2.0.md"
+        target.write_text("# Requirements — text")
+        other=self.repo/"other-project"
+        other.mkdir()
+        (other/"secret.md").write_text("other workspace")
+        self.workspace["repositories"].append({"id":"other","name":"Other","path":str(other)})
+        self.store.put(validate(self.config),1)
+        (self.repo/".git").mkdir()
+        (self.repo/".git"/"config").write_text("private Git data")
+        (self.repo/"escape").symlink_to(self.store.path)
+        (self.repo/"binary").write_bytes(b"\0binary")
+        (self.repo/"large").write_text("a"*65537)
+        os.link(self.store.path,self.repo/"hardlink")
+        adapter=self.registry["codex"]
+        def events(handle):
+            call=lambda action,path:self.app.crew.call(adapter.token,action,{"path":str(path)})
+            self.assertEqual(call("read_project_file","docs/requirements/requirement-v1.2.0.md")["text"],target.read_text())
+            self.assertEqual(call("read_project_file",target)["text"],target.read_text())
+            self.assertTrue(call("read_project_file","large")["truncated"])
+            self.assertEqual(call("read_attachment","notes.md")["text"],"Owner attachment")
+            for denied in ("../data/db",self.store.path,".git/config","escape","hardlink","binary","other-project/secret.md"):
+                with self.assertRaises(ValueError):
+                    call("read_project_file",denied)
+            with self.assertRaises(ValueError):
+                call("read_attachment",target)
+            self.app.crew.call(adapter.token,"finish_request",{"report":"Read and reviewed"})
+            yield Event("message","Read and reviewed","one")
+            yield Event("completed")
+        adapter.events=events
+        addr=self.app.session({**self.scope,"action":"new","runtime":"codex"})["address"]
+        self.app.session({**self.scope,"action":"send","prompt":"Read requirement","files":[
+            {"name":"notes.md","data":base64.b64encode(b"Owner attachment").decode()}]})
+        self.wait(addr)
+        self.assertIsNone(self.app.crew.active(addr))
+        self.assertEqual(self.store.missions("office")[0]["status"],"completed")
+        self.assertNotIn(addr,self.app.crew.managed.attachments)
+        with self.assertRaises(ValueError):
+            self.app.crew.call(adapter.token,"read_project_file",{"path":str(target)})
+        with self.assertRaises(ValueError):
+            self.app.crew.managed.read_attachment(addr,"notes.md")
+        with self.assertRaisesRegex(ValueError,"Managed Captain uses Dialogue only"):
+            self.app.terminal({**self.scope,"action":"open","conversation":addr})
+
+    def test_standalone_reply_allows_followup_without_auto_completion(self):
+        self.workspace["allowed"]=list(RUNTIMES)
+        self.store.put(validate(self.config),0)
+        addr=self.app.session({**self.scope,"action":"new","runtime":"codex"})["address"]
+        self.app.session({**self.scope,"action":"send","prompt":"Read"})
+        self.wait(addr)
+        root=self.app.crew.active(addr)
+        self.assertEqual(root["status"],"needs_input")
+        # Simulate the prior release leaving a completed turn in coordinating.
+        self.store.transition(root["id"],"needs_input","coordinating")
+        self.app.session({**self.scope,"action":"send","prompt":"Try exact path"})
+        self.wait(addr)
+        self.assertEqual(self.app.crew.active(addr)["id"],root["id"])
+        self.assertEqual(self.app.crew.active(addr)["status"],"needs_input")
+        self.app.mission({"workspace":"office","action":"cancel","id":root["id"]})
+        self.assertIsNone(self.app.crew.active(addr))
+        self.app.session({**self.scope,"action":"send","prompt":"New mission"})
+        self.wait(addr)
+        self.assertNotEqual(self.app.crew.active(addr)["id"],root["id"])
 
     def test_native_event_translation(self):
         samples = {

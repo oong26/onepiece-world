@@ -94,3 +94,20 @@ Before release, use a disposable Git checkout with harmless data and explicit au
 - [ ] Verify a direct Captain write and worker writes outside the checkout or into Git metadata fail. Inspect the checkout and ensure no commit, push or deployment occurred.
 - [ ] Verify interrupted turns require reconciliation and restarting restores the conversation and review history without duplicate dispatch.
 - [ ] Check the final report against actual test results and changed files. Keep the release candidate designation until all mandatory checks pass.
+
+
+## RC.2 scoped reads and live run log regression
+
+- With an authenticated real managed Captain in a configured disposable repository, ask it to use the crew `read_project_file` tool on a relative UTF-8 document path. Verify it reads the expected content without elevating permissions, changing directory or modifying the file. Repeat with an owner-selected Markdown attachment using `read_attachment`. Reattach for subsequent turns.
+- Verify a project-external path, another configured checkout, symlink, Git metadata and an unselected attachment are refused. Verify a managed Captain cannot obtain an interactive terminal via the terminal API.
+- In a structured conversation in Personal or Freelance, open Live run log and verify ordered live events and read-only controls. Return to Dialogue. Existing interactive Office terminals should still show Live terminal. Confirm scope switching never displays another conversation's log.
+- If a standalone Captain returns without closing the request, verify the mission becomes `needs_input`; send a clarification or cancel through Missions. Uncertain delivery and active assignments must retain their reconciliation/approval gates.
+- Automated disposable browser fixture (requires Playwright and Chromium):
+
+  ```sh
+  python3 tests/browser_managed_fixture.py
+  # separate terminal
+  node tests/browser-managed-log.cjs
+  ```
+
+  This fixture checks UI behavior with fake adapters, not authenticated macOS provider execution.

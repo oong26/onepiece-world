@@ -279,7 +279,7 @@ class App:
                         raise Invalid(str(error)) from error
                 try:
                     if managed:
-                        self.crew.managed.send(addr,parent,combined,prompt)
+                        self.crew.managed.send(addr,parent,combined,prompt,attachments=items)
                     else:self.core.send(addr,combined)
                 except Exception:
                     if parent:self.store.transition(parent,self.store.mission(parent)["status"],"uncertain","Owner input delivery unconfirmed.")
@@ -395,7 +395,7 @@ def handler_for(app,port):
                     args=q.get("arguments",{})
                     require(isinstance(args,dict),"Invalid dispatcher arguments")
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
-                if u.path=="/api/health" and not mutate:return self.response({"version":"1.1.0-rc.1","hc":bool(app.core.binary),"execution":app.enabled})
+                if u.path=="/api/health" and not mutate:return self.response({"version":"1.1.0-rc.2","hc":bool(app.core.binary),"execution":app.enabled})
                 if u.path=="/api/runtimes" and not mutate:return self.response(app.crew.adapters.diagnostics(app.enabled))
                 if u.path=="/api/state":
                     if mutate:

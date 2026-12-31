@@ -130,7 +130,7 @@ Each member can have custom instructions and optional Markdown skill content (up
 1. Start with `--enable-exec` and configure an existing absolute project path in Workspaces.
 2. Enable **Persist dialogue history, Captain requests and mission results locally** in workspace settings.
 3. Configure the first crew slot as the Captain with an eligible runtime and create a new conversation. Check for the **Crew dispatcher** label.
-4. Verify local authentication and select **Dialogue**. Managed Captain turns use isolated CLI processes. Interactive Herdr sessions are available separately.
+4. Verify local authentication and select **Dialogue**. Managed Captain turns use isolated CLI processes. Select Live run log to inspect structured events; interactive Herdr sessions are available separately.
 5. Describe the desired change. The Captain can inspect crew roles, dispatch work, review results, release dependent tasks and report progress.
 6. Use Captain’s Call for blocked terminals. Review the checkout, task and acceptance criteria in **Mission Board** and approve or deny each worker launch. Inspect changes in Shipyard.
 
@@ -158,11 +158,11 @@ Raw Live terminal input does not register an owner request. If dispatch reports 
 | Codex | Read-only JSON execution and crew MCP | Workspace-write JSON execution |
 | OpenCode v2 | Standalone JSON output and validated tool turns | Standalone JSON execution |
 
-**v1.1.0-rc.1** requires macOS sandbox isolation for managed runs. The Runtimes page checks CLI versions, flags and local filesystem isolation. Authentication and model access are confirmed by the runtime. The candidate integrations still require authenticated end-to-end acceptance before release. See [acceptance checks](docs/ACCEPTANCE.md).
+**v1.1.0-rc.2** requires macOS sandbox isolation for managed runs. The Runtimes page checks CLI versions, flags and local filesystem isolation. Authentication and model access are confirmed by the runtime. The candidate integrations still require authenticated end-to-end acceptance before release. See [acceptance checks](docs/ACCEPTANCE.md).
 
 Each workspace, including Office, uses its saved runtime policy. Existing Office configurations keep their saved allowlist. Enable additional runtimes in Workspaces. The first crew slot owns Captain authority regardless of its display name or role label. New conversations retain a snapshot of the selected runtime, model and instructions.
 
-Managed runs use a disposable working directory for the Captain and an approved checkout for each worker. Keep the World data directory separate from the checkout. The filesystem profile restricts writes to runtime scratch space and, for workers, the approved checkout with Git metadata protected. Provider credentials must be available to the isolated CLI. OpenCode uses an isolated XDG configuration and may require provider credentials in the environment. Confirm model and credential compatibility on a disposable repository.
+Managed runs use a disposable working directory for the Captain and an approved checkout for each worker. Standalone turns that return without explicitly finishing or registering child assignments wait for further owner input; cancel from Missions if starting a separate request. Keep the World data directory separate from the checkout. Captains read project documents via the scoped read_project_file tool (relative or in-project absolute paths, UTF-8, first 64 KiB, no symlinks or Git metadata). Owner-selected attachments can be read via read_attachment during the current turn; reattach for a later turn. These tools do not grant shell permission or write access. Large or binary files need a smaller text excerpt. The filesystem profile restricts writes to runtime scratch space and, for workers, the approved checkout with Git metadata protected. Provider credentials must be available to the isolated CLI. OpenCode uses an isolated XDG configuration and may require provider credentials in the environment. Confirm model and credential compatibility on a disposable repository.
 
 OpenCode uses a bounded JSON turn protocol through the same authenticated dispatcher because its standalone MCP discovery did not expose the configured server during local checks. Each tool request is validated before execution. An invalid response or interrupted turn requires owner reconciliation. The Mission Board records decisions and reviews. Worker launch approval expires after 24 hours and covers a single attempt.
 
@@ -239,7 +239,7 @@ See [acceptance documentation](docs/ACCEPTANCE.md) and the [orchestration specif
 
 ## Project Status
 
-**OnePiece World v1.1.0-rc.1**
+**OnePiece World v1.1.0-rc.2**
 
 This release candidate adds runtime-independent Captain and crew orchestration.
 
