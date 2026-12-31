@@ -24,7 +24,7 @@ class E2E(unittest.TestCase):
                 self.assertIsNone(api("state")["config"])
                 self.assertEqual(api("state",{"revision":0,"config":config(root)})["revision"],1)
                 q={"workspace":"office","repo":"repo","worker":0}
-                self.assertEqual(api("session",{**q,"action":"launch"})["address"],"t42")
+                self.assertEqual(api("session",{**q,"action":"launch","managed":False})["address"],"t42")
                 output=api("session",{**q,"action":"read"})
                 self.assertIn("mock terminal screen",output["output"])
                 api("session",{**q,"action":"key","conversation":"t42","key":"down"})

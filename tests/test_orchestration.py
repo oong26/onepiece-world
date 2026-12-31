@@ -8,7 +8,7 @@ import threading
 from http.server import ThreadingHTTPServer
 from backend.server import handler_for
 from backend.orchestration import HERE
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from backend.server import App
 from backend.store import Store
@@ -31,15 +31,30 @@ class DispatcherTests(unittest.TestCase):
         self.app = App(self.store, self.core, True)
         self.app.crew.port = 8080
         self.scope = {"workspace":"office","repo":"repo","worker":0}
-        self.app.session({**self.scope,"action":"new"})
-        session = self.app.crew.session("t1")
-        self.token = json.loads(self.app.crew.folder(session["token_hash"]).read_text())["token"]
+        self.adapters = {"claude":Mock()}
+        self.adapters["claude"].probe.return_value = {"captain":True,"worker":True}
+        self.app.crew.adapters = self.adapters
+        self.addr = self.app.session({**self.scope,"action":"new"})["address"]
+        self.register_turn()
         self.app.session({**self.scope,"action":"send","prompt":"Review the example."})
         self.data = {"worker":1,"title":"Audit","requirements":"Check the example",
                      "criteria":"Report the result","depends":[],"key":"audit"}
-        self.available = patch("backend.orchestration.shutil.which", return_value="/bin/runtime")
-        self.available.start()
-        self.addCleanup(self.available.stop)
+
+    def register_turn(self):
+        self.app.crew.adapters = self.adapters
+        self.app.crew.managed.send = Mock()
+        cfg,digest = self.app.crew.bridge_config()
+        self.token = json.loads(cfg.read_text())["token"]
+        with self.store.db() as db:
+            db.execute("UPDATE captain_sessions SET token_hash=? WHERE address=?",(digest,self.addr))
+
+    def approve(self,task):
+        if task["status"]!="approval":
+            return task
+        row = next(m for m in self.store.missions("office") if m["id"]==task["id"])
+        decision = next(d for d in row["decisions"] if d["status"]=="pending")
+        result = self.app.mission({"workspace":"office","id":task["id"],"action":"approve","decision":decision["id"]})
+        return {**task,**result,"attempt":self.store.mission(task["id"])["attempt"]}
 
     def launch(self, workspace, repo, worker, directory, argv, **options):
         if worker==0:return "t1"
@@ -49,7 +64,10 @@ class DispatcherTests(unittest.TestCase):
         return addr
 
     def call(self, action, **args):
-        return self.app.crew.call(self.token, action, args)
+        result = self.app.crew.call(self.token, action, args)
+        if action in ("dispatch_task","retry_task"):
+            return self.approve(result)
+        return result
 
     def test_history_opt_in_blocks_before_send_and_allows_existing_session(self):
         self.call("finish_request", report="Done")
@@ -60,14 +78,36 @@ class DispatcherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Enable workspace history"):
             self.app.session({**self.scope,"action":"send","prompt":"New task"})
         self.assertEqual(self.core.sent, before)
-        self.assertIsNone(self.app.crew.active("t1"))
+        self.assertIsNone(self.app.crew.active(self.addr))
         with self.assertRaisesRegex(ValueError, "Captain dialogue first"):
             self.call("dispatch_task", **self.data)
         cfg["spaces"][0]["persistHistory"] = True
         self.store.put(cfg, 2)
         self.app.session({**self.scope,"action":"send","prompt":"New task"})
-        self.assertIsNotNone(self.app.crew.active("t1"))
+        self.assertIsNotNone(self.app.crew.active(self.addr))
         self.assertEqual(self.call("dispatch_task", **self.data)["status"], "dispatching")
+
+    def test_decision_scope_and_revision(self):
+        task=self.app.crew.call(self.token,"dispatch_task",self.data)
+        self.assertEqual(task["status"],"approval")
+        self.assertEqual(self.launches,[])
+        row=next(m for m in self.store.missions("office") if m["id"]==task["id"])
+        decision=row["decisions"][0]
+        with self.assertRaises(ValueError):
+            self.app.mission({"workspace":"other","action":"approve","id":task["id"],"decision":decision["id"]})
+        self.approve(task)
+        with self.assertRaises(ValueError):
+            self.app.mission({"workspace":"office","action":"approve","id":task["id"],"decision":decision["id"]})
+        folder=self.app.crew.folder(task["id"])
+        (folder/"result").write_text(json.dumps({"status":"review","note":"First attempt"}))
+        self.app.crew.tick()
+        args={"id":task["id"],"feedback":"Try again","key":"revision"}
+        self.assertEqual(self.call("reject_result",**args)["status"],"approval")
+        self.assertEqual(self.call("reject_result",**args)["status"],"approval")
+        self.assertEqual(len(self.launches),1)
+        self.approve(self.store.mission(task["id"]))
+        payload=json.loads((self.app.crew.attempt_folder(task,2)/"input.json").read_text())
+        self.assertEqual(payload["feedback"],"Try again")
 
     def test_assignment_dependency_review_restart(self):
         self.assertEqual(len(self.call("list_crew")), 9)
@@ -77,6 +117,7 @@ class DispatcherTests(unittest.TestCase):
         second = self.call("dispatch_task", **{**self.data,"worker":2,"key":"qa","depends":[first["id"]]})
         self.assertEqual(second["status"], "blocked")
         self.app = App(Store(self.store.path), self.core, True)
+        self.register_turn()
         folder = self.app.crew.folder(first["id"])
         (folder / "started").write_text("{}")
         self.app.crew.tick()
@@ -90,7 +131,7 @@ class DispatcherTests(unittest.TestCase):
         self.app.crew.tick()
         self.assertEqual([x[0] for x in self.launches], [1,2])
         stages = next(r["events"] for r in self.store.missions("office") if r["id"]==first["id"])
-        self.assertEqual([r["status"] for r in stages],["queued","dispatching","running","review","completed"])
+        self.assertEqual([r["status"] for r in stages],["approval","queued","dispatching","running","review","completed"])
 
     def test_eligibility_authority_and_duplicates(self):
         with self.assertRaises(ValueError):
@@ -131,12 +172,14 @@ class DispatcherTests(unittest.TestCase):
             self.app.crew.call(capability,"dispatch_task",self.data)
         with self.assertRaises(ValueError):
             self.call("dispatch_task",**self.data,workspace="somewhere-else")
+        (directory/"started").write_text("{}")
         self.core.rows[-1]["status"]="working"
         self.app.crew.tick()
         self.app.crew.call(capability,"report_result",{"summary":"Read the fixture","changes":"None",
                            "tests":"Unit test exercised","blockers":"None","outcome":"delivered"})
         self.app.crew.tick()
         self.assertEqual(self.store.mission(first["id"])["status"],"running")
+        (directory/"pending").rename(directory/"result")
         self.core.rows[-1]["status"]="done"
         self.app.crew.tick()
         self.assertEqual(self.store.mission(first["id"])["status"],"review")

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### v1.1.0-rc.1
+
+- Added a runtime registry, structured Captain turns, scoped worker launches and capability diagnostics.
+- Added persistent event replay, owner decisions, bounded revisions and recovery of interrupted runs.
+- Enabled workspace-defined runtime policies in Office and preserved SKILL.md through configuration normalization.
+- Added macOS filesystem isolation checks. Authenticated provider acceptance remains pending.
+
 ## [1.0.0] - 2026-12-31
 
 ### 🏴‍☠️ The Grand Line — First Stable Release

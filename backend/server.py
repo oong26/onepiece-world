@@ -30,7 +30,6 @@ def validate(config):
         text(w.get("name"),80,True)
         allowed=w.get("allowed")
         require(isinstance(allowed,list) and len(allowed)>0 and all(x in RUNTIMES for x in allowed),"Invalid runtime policy")
-        require(i!="office" or allowed==["claude"],"Office is Claude-only")
         require(w.get("defaultRuntime") in allowed,"Invalid default runtime")
         text(w.get("defaultModel",""),200)
         repos=w.get("repositories")
@@ -84,6 +83,9 @@ class App:
         if not a.get("model") and a["runtime"]==w["defaultRuntime"]:a["model"]=w.get("defaultModel","")
         return (w["id"],r["id"],i),launch_options(w,a,{}),str(p)
     def live(self,addr,path,key=None):
+        if key is not None:
+            managed=self.crew.managed.status(addr,path,key)
+            if managed:return managed
         rows=self.core.list();row=next((x for x in rows if x["address"]==addr),None)
         require(row is not None,"Session no longer exists")
         require(row.get("cwd") and str(Path(row["cwd"]).resolve())==path,"Session working directory differs or is unavailable; refusing access")
@@ -123,6 +125,11 @@ class App:
                     for field,value in zip(("opw.workspace","opw.repo","opw.worker"),(c["workspace"],c["repo"],i)):
                         actual=row.get("labels",{}).get(field)
                         if actual is not None and str(actual)!=str(value):status="scope mismatch"
+                managed=self.crew.managed.get(c["address"])
+                if managed:
+                    status="directory changed" if managed["directory"]!=str(Path(r["path"]).resolve()) else (
+                        "working" if c["address"] in self.crew.managed.running else "idle")
+                    c["managed"]=True
                 task=tasks.get(c["address"])
                 if task and task["workspace"]==c["workspace"] and task["worker"]==i:
                     c["task"]={k:task[k] for k in ("id","status","title")}
@@ -162,9 +169,19 @@ class App:
                 for item in items:
                     row=live.get(item["address"]) if live is not None else None
                     if key[2]==CAPTAIN:
-                        item["dispatcher"]=bool(self.crew.session(item["address"]))
+                        item["managed"]=bool(self.crew.managed.get(item["address"]))
+                        item["dispatcher"]=item["managed"] and item["runtime"] in self.workspace(key[0])["allowed"]
+                        if self.crew.session(item["address"]) and not item["managed"]:
+                            item["legacy"]=True
+                    elif self.crew.rows("SELECT seq FROM runtime_events WHERE address=? LIMIT 1",(item["address"],)):
+                        item["structured"]=True
                     if not item["runtime"] and row:item["runtime"]=detected_runtime(row)
                     item["status"]=("unknown" if live is None else "closed") if row is None else (row["status"] if row.get("cwd") and str(Path(row["cwd"]).resolve())==path else "directory changed")
+                    if item.get("managed"):
+                        saved=self.crew.managed.get(item["address"])
+                        if saved["directory"]!=path:item["status"]="directory changed"
+                        elif not item["dispatcher"]:item["status"]="forbidden"
+                        else:item["status"]=self.crew.managed.status(item["address"],path,key)["status"]
                 return {"active":self.store.binding(key),"items":items,"warning":warning}
             if action=="status":
                 addr=explicit or self.store.binding(key)
@@ -179,6 +196,7 @@ class App:
                 addr=address(q.get("address"))
                 require(not self.crew.rows("SELECT id FROM missions WHERE address=? AND kind IS NOT NULL AND status NOT IN ('completed','failed','canceled')",(addr,)),
                         "Finish or cancel the active assignment before forgetting the session")
+                require(addr not in self.crew.managed.running,"Wait for the current turn to finish")
                 credential=self.crew.session(addr)
                 self.store.forget(key,addr)
                 if credential and not self.crew.session(addr):
@@ -191,29 +209,35 @@ class App:
                 require(not row["labels"].get("opw.repo") or row["labels"]["opw.repo"]==key[1],"Session belongs to another repository")
                 require(not row["labels"].get("opw.worker") or str(row["labels"]["opw.worker"])==str(key[2]),"Session belongs to another worker")
                 self.store.bind(key,addr,runtime=detected_runtime(row));return row
-            if action=="read":
-                addr=self.bound(key,path,explicit);return {"address":addr,"output":self.core.read(addr)}
+            if action in ("read","events"):
+                addr=explicit or self.store.binding(key)
+                require(addr and self.store.owns(key,addr),"Conversation not found")
+                if self.crew.managed.get(addr) or self.crew.rows("SELECT seq FROM runtime_events WHERE address=? LIMIT 1",(addr,)):
+                    if self.crew.managed.get(addr):
+                        self.crew.managed.status(addr,path,key)
+                    else:
+                        require(key[2]!=CAPTAIN,"Invalid structured session")
+                    after=q.get("after",0)
+                    require(type(after) is int and 0<=after<2**63,"Invalid event cursor")
+                    return {"address":addr,"managed":True,"output":"","events":self.store.replay(addr,after)}
+                require(action=="read","Structured events unavailable for this conversation")
+                self.bound(key,path,addr)
+                return {"address":addr,"output":self.core.read(addr)}
             self.execution()
             if action in ("launch","new"):
                 title=text(q.get("title") or "New conversation",100,True)
                 a=launch_options(self.workspace(key[0]),a,q)
-                credential=None
-                if key[2]==CAPTAIN and a["runtime"]=="claude" and self.crew.port:
-                    argv,credential=self.crew.captain_options(key,a)
-                try:
-                    if credential:addr=self.core.launch_command(*key,path,argv)
-                    else:addr=self.core.launch(*key,a,path)
-                except Exception:
-                    if credential:self.crew.folder(credential).unlink(missing_ok=True)
-                    raise
-                # If Core returns a duplicate, do not overwrite the old conversation.
-                require(not self.store.owns(key,addr),"Core returned an existing terminal; new conversation was not created")
-                self.store.bind(key,addr,title,a["runtime"],a["model"])
-                if credential:self.crew.register(key,addr,credential)
+                if key[2]==CAPTAIN and self.crew.port and q.get("managed",True):
+                    addr=self.crew.managed.create(key,a,path,title)
+                else:
+                    addr=self.core.launch(*key,a,path)
+                    require(not self.store.owns(key,addr),"Core returned an existing terminal; new conversation was not created")
+                    self.store.bind(key,addr,title,a["runtime"],a["model"])
                 return {"address":addr,"status":"launched","title":title,"runtime":a["runtime"],"model":a["model"]}
             if action in ("key","answer"):
                 require(explicit is not None,"Select an explicit conversation")
                 addr=self.bound(key,path,explicit)
+                require(not self.crew.managed.get(addr),"Managed Captain uses Dialogue only")
                 require(not self.attachments.active(addr),"Detach the live terminal before using dialogue controls")
                 if action=="key":
                     press=q.get("key")
@@ -229,7 +253,10 @@ class App:
                 addr=self.bound(key,path,explicit);prompt=text(q.get("prompt"),16000,True)
                 require(self.live(addr,path,key)["status"]!="blocked","Terminal needs input; use Terminal controls first")
                 require(not self.attachments.active(addr),"Detach the live terminal before sending dialogue prompts")
-                managed=self.crew.session(addr) if key[2]==CAPTAIN else None
+                managed=self.crew.managed.get(addr) if key[2]==CAPTAIN else None
+                if managed:a=managed["member"]
+                elif key[2]==CAPTAIN and (q.get("orchestrate") or self.crew.session(addr)):
+                    raise Invalid("Create a managed Captain conversation to delegate. Legacy sessions remain available for inspection.")
                 if key[2]==CAPTAIN and (managed or q.get("orchestrate")):
                     require(self.workspace(key[0]).get("persistHistory"),
                             "Enable workspace history in Workspace settings before sending Captain requests.")
@@ -241,16 +268,6 @@ class App:
                     if folder:shutil.rmtree(folder)
                     raise Invalid("Combined instructions and attachment references exceed 16000 characters")
                 # Keep files on uncertain dispatch: the agent may already have received their paths.
-                if managed and managed["fingerprint"]!=fingerprint(a) and not self.crew.active(addr):
-                    if a["runtime"]!="claude":
-                        if folder:shutil.rmtree(folder)
-                        raise Invalid("Configured Captain runtime has no enforced dispatcher.")
-                    fresh=self.session({**q,"action":"new","runtime":a["runtime"],"model":a.get("model",""),
-                                        "title":a["name"]+" · updated configuration"})
-                    addr=fresh["address"]
-                    # Keep the owner draft until the fresh runtime confirms it can receive input.
-                    if folder:shutil.rmtree(folder)
-                    return {"address":addr,"replaced":True,"output":"Configuration refreshed. Review the new session and submit your draft."}
                 parent=None
                 if key[2]==CAPTAIN and (managed or q.get("orchestrate")):
                     try:
@@ -260,11 +277,14 @@ class App:
                     except ValueError as error:
                         if folder:shutil.rmtree(folder)
                         raise Invalid(str(error)) from error
-                try:self.core.send(addr,combined)
+                try:
+                    if managed:
+                        self.crew.managed.send(addr,parent,combined,prompt)
+                    else:self.core.send(addr,combined)
                 except Exception:
                     if parent:self.store.transition(parent,self.store.mission(parent)["status"],"uncertain","Owner input delivery unconfirmed.")
                     raise
-                return {"address":addr,"success":True,"attachments":items,"output":"Input submitted to Herdr."}
+                return {"address":addr,"success":True,"attachments":items,"output":"Managed turn submitted." if managed else "Input submitted to Herdr.","managed":bool(managed)}
             raise Invalid("Unknown session action")
     def terminal(self,q):
         self.execution()
@@ -280,6 +300,7 @@ class App:
             require(self.store.owns(key,addr),"Conversation belongs to another worker or project")
             if action=="open":
                 self.bound(key,path,addr)
+                require(not self.crew.managed.get(addr),"Managed Captain uses Dialogue only")
                 cols=q.get("cols",80);rows=q.get("rows",26)
                 require(type(cols) is int and 40<=cols<=180 and type(rows) is int and 12<=rows<=60,"Invalid terminal dimensions")
                 token=self.attachments.open(self.core.binary,addr,key,cols,rows)
@@ -310,11 +331,15 @@ class App:
                 return {"id":id}
             item=self.store.mission(ident(q.get("id")));require(item is not None,"Mission not found")
             if item["kind"]:
+                if action in ("approve","reconcile"):self.execution()
                 if action=="cancel":return self.crew.cancel(item)
+                if action in ("approve","deny","reconcile"):
+                    return self.crew.decide(item,action,q)
                 raise Invalid("Use the registered Captain to review crew assignments")
             if action=="dispatch":
                 require(item["status"]=="queued","Only queued mission may be dispatched")
                 self.execution();key,a,path=self.context(item);addr=self.bound(key,path)
+                require(not self.crew.managed.get(addr),"Use Captain Dialogue to register an owner request")
                 require(self.live(addr,path,key)["status"]!="blocked","Terminal needs input; use Terminal controls first")
                 require(not self.attachments.active(addr),"Detach the live terminal before dispatching missions")
                 self.store.transition(item["id"],"queued","dispatching")
@@ -370,8 +395,8 @@ def handler_for(app,port):
                     args=q.get("arguments",{})
                     require(isinstance(args,dict),"Invalid dispatcher arguments")
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
-                if u.path=="/api/health" and not mutate:return self.response({"version":"1.0.0","hc":bool(app.core.binary),"execution":app.enabled})
-                if u.path=="/api/runtimes" and not mutate:return self.response(app.core.detect())
+                if u.path=="/api/health" and not mutate:return self.response({"version":"1.1.0-rc.1","hc":bool(app.core.binary),"execution":app.enabled})
+                if u.path=="/api/runtimes" and not mutate:return self.response(app.crew.adapters.diagnostics(app.enabled))
                 if u.path=="/api/state":
                     if mutate:
                         config=validate(q.get("config"));rev=q.get("revision");require(type(rev) is int,"Revision required")
@@ -444,5 +469,12 @@ def main():
     monitor_thread.start()
     try:server.serve_forever()
     except KeyboardInterrupt:pass
-    finally:stopped.set();monitor_thread.join();app.attachments.close_all();server.server_close()
+    finally:
+        stopped.set();monitor_thread.join()
+        with app.lock:
+            for addr in list(app.crew.managed.running):
+                parent=app.crew.active(addr)
+                app.crew.managed.cancel(addr,parent["id"] if parent else None)
+                if parent:app.store.transition(parent["id"],parent["status"],"uncertain","Server stopped during a Captain turn.")
+        app.attachments.close_all();server.server_close()
 if __name__=="__main__":main()

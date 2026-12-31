@@ -8,12 +8,12 @@ export function fresh(name='New workspace',allowed=['codex','opencode'],id=uid()
  return {id,name,description:'',icon:'⚓',color:'#d5b779',archived:false,persistHistory:false,allowed:[...allowed],defaultRuntime:allowed[0],defaultModel:'',repositories:[],activeRepo:null,workers:names.map((name,i)=>({name,role:roles[i],instructions:i===0?'Discuss with Owner and plan delegation. Do not modify code.':'Work within assigned role.',runtime:allowed[0],model:'',enabled:true}))};
 }
 export function defaults(){
- return ['office','freelance','personal'].map((id,i)=>({...fresh(id[0].toUpperCase()+id.slice(1),i===0?['claude']:['codex','opencode'],id),icon:['🏢','💼','🏠'][i]}));
+ return ['office','freelance','personal'].map((id,i)=>({...fresh(id[0].toUpperCase()+id.slice(1),i===0?Object.keys(runtimes):['codex','opencode'],id),icon:['🏢','💼','🏠'][i]}));
 }
 export function normalize(raw) {
  if(!raw || typeof raw!=='object' || !clean(raw.name)) throw Error('Workspace name is required.');
  const id=clean(raw.id)||uid();
- const allowed=id==='office'?['claude']:[...new Set((Array.isArray(raw.allowed)?raw.allowed:[]).filter(x=>Object.hasOwn(runtimes,x)))];
+ const allowed=[...new Set((Array.isArray(raw.allowed)?raw.allowed:[]).filter(x=>Object.hasOwn(runtimes,x)))];
  if(!allowed.length) throw Error('Choose at least one runtime.');
  const base=fresh(clean(raw.name),allowed,id);
  const repos=Array.isArray(raw.repositories)?raw.repositories:clean(raw.directory)?[{id:uid(),name:clean(raw.directory).split('/').filter(Boolean).at(-1)||'Repository',path:clean(raw.directory)}]:[];
@@ -25,7 +25,7 @@ export function normalize(raw) {
  const defaultModel=raw.defaultRuntime===defaultRuntime?clean(raw.defaultModel):'';
  const workers=base.workers.map((b,i)=>{
    const w=raw.workers?.[i]||b; const runtime=allowed.includes(w.runtime)?w.runtime:defaultRuntime;
-   return {name:clean(w.name)||b.name,role:clean(w.role)||b.role,instructions:typeof w.instructions==='string'?w.instructions:b.instructions,runtime,model:runtime===w.runtime?clean(w.model):'',enabled:w.enabled!==false};
+   return {name:clean(w.name)||b.name,role:clean(w.role)||b.role,instructions:typeof w.instructions==='string'?w.instructions:b.instructions,skill:typeof w.skill==='string'?w.skill:'',runtime,model:runtime===w.runtime?clean(w.model):'',enabled:w.enabled!==false};
  });
  return {...base,description:clean(raw.description),icon:clean(raw.icon).slice(0,12)||'⚓',color:/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:base.color,archived:raw.archived===true,persistHistory:raw.persistHistory===true,allowed,defaultRuntime,defaultModel,repositories,activeRepo:repositories.some(r=>r.id===raw.activeRepo)?raw.activeRepo:repositories[0]?.id??null,workers};
 }

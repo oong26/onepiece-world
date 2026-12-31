@@ -14,7 +14,7 @@ OnePiece World is a local, One Piece-inspired multi-agent AI orchestration platf
 
 - **Living World:** interactive Thousand Sunny canvas with original crew sprites, WASD/arrow movement, navigation, animated water and flag effects, ship bobbing, and character-specific working effects.
 - **State-driven crew:** dedicated working, idle, done and approval zones, slot allocation, crew popovers, status summaries and camera focus/reset controls. Game Mode includes Captain’s Call.
-- **Multi-agent orchestration:** a Captain coordinates registered tasks, dependencies, worker results, reviews and follow-up assignments through the World MCP dispatcher.
+- **Multi-agent orchestration:** a Captain coordinates registered tasks, dependencies, worker results, reviews and follow-up assignments through the World dispatcher.
 - **Custom crew:** configure names, roles, runtime, model, instructions and optional `SKILL.md` content independently for each member.
 - **Rich dialogue:** right-side chat panel with minimize/expand controls, conversation switching, formatted tables, lists, code blocks, file references and local file previews. Claude screen recovery attempts to reconstruct separate assistant turns and tool summaries.
 - **Live terminal:** interact with real Herdr sessions through optional xterm.js integration, including explicit approval controls.
@@ -129,10 +129,10 @@ Each member can have custom instructions and optional Markdown skill content (up
 
 1. Start with `--enable-exec` and configure an existing absolute project path in Workspaces.
 2. Enable **Persist dialogue history, Captain requests and mission results locally** in workspace settings.
-3. Configure the first crew slot as the Captain with Claude Code and create a new conversation. Check for the **Crew dispatcher** label.
-4. Complete any runtime trust prompts explicitly. Return to **Dialogue** before submitting the owner request.
+3. Configure the first crew slot as the Captain with an eligible runtime and create a new conversation. Check for the **Crew dispatcher** label.
+4. Verify local authentication and select **Dialogue**. Managed Captain turns use isolated CLI processes. Interactive Herdr sessions are available separately.
 5. Describe the desired change. The Captain can inspect crew roles, dispatch work, review results, release dependent tasks and report progress.
-6. Use Captain’s Call for blocked sessions and explicit approvals. Inspect Mission Board for assignment status and Shipyard for changes.
+6. Use Captain’s Call for blocked terminals. Review the checkout, task and acceptance criteria in **Mission Board** and approve or deny each worker launch. Inspect changes in Shipyard.
 
 ```mermaid
 flowchart TD
@@ -152,13 +152,19 @@ Raw Live terminal input does not register an owner request. If dispatch reports 
 
 ### Runtime support
 
-| Runtime | Managed Captain | Registered worker |
+| Runtime | Candidate Captain integration | Registered worker |
 | --- | --- | --- |
-| Claude Code | World MCP dispatcher with restricted tools | Interactive Herdr session with task-scoped reporting |
-| Codex | Not supported | `codex exec` with native final-message output |
-| OpenCode | Not supported | `opencode run --format json` |
+| Claude Code | Restricted stream JSON and crew MCP | Stream JSON with task-scoped reporting |
+| Codex | Read-only JSON execution and crew MCP | Workspace-write JSON execution |
+| OpenCode v2 | Standalone JSON output and validated tool turns | Standalone JSON execution |
 
-Claude managed Captain requires CLI support for `--restricted`, `--strict-mcp-config`, `--tools` and MCP. Office is Claude-only; other workspaces follow their configured runtime policy. Availability detection checks executables, not provider authentication or model access.
+**v1.1.0-rc.1** requires macOS sandbox isolation for managed runs. The Runtimes page checks CLI versions, flags and local filesystem isolation. Authentication and model access are confirmed by the runtime. The candidate integrations still require authenticated end-to-end acceptance before release. See [acceptance checks](docs/ACCEPTANCE.md).
+
+Each workspace, including Office, uses its saved runtime policy. Existing Office configurations keep their saved allowlist. Enable additional runtimes in Workspaces. The first crew slot owns Captain authority regardless of its display name or role label. New conversations retain a snapshot of the selected runtime, model and instructions.
+
+Managed runs use a disposable working directory for the Captain and an approved checkout for each worker. Keep the World data directory separate from the checkout. The filesystem profile restricts writes to runtime scratch space and, for workers, the approved checkout with Git metadata protected. Provider credentials must be available to the isolated CLI. OpenCode uses an isolated XDG configuration and may require provider credentials in the environment. Confirm model and credential compatibility on a disposable repository.
+
+OpenCode uses a bounded JSON turn protocol through the same authenticated dispatcher because its standalone MCP discovery did not expose the configured server during local checks. Each tool request is validated before execution. An invalid response or interrupted turn requires owner reconciliation. The Mission Board records decisions and reviews. Worker launch approval expires after 24 hours and covers a single attempt.
 
 ## World and dialogue
 
@@ -173,7 +179,7 @@ Click a crew member to inspect or open its conversation. Use status chips to foc
 
 Dialogue supports separate owner/agent bubbles, copy controls, rich text and local file references. File previews are scoped to the configured project. Attach up to five files totaling 5 MB per message; attachments are copied locally and their paths passed to the agent, not sent as native multimodal attachments.
 
-**Transcript limitation:** dialogue is reconstructed from terminal screens, not a complete provider event stream. Screen redraws, rolling output and runtime differences can cause missing or repeated content. Use Live terminal to verify ambiguous or incomplete responses. Rich formatting does not guarantee lossless transcript recovery.
+**Transcript handling:** managed Captain messages use ordered SQLite events with stable IDs and cursor replay. Interactive terminal dialogue uses partial screen excerpts. Screen redraws, rolling output and runtime differences can cause missing or repeated content. Use Live terminal to verify ambiguous or incomplete responses. Rich formatting does not guarantee lossless transcript recovery.
 
 ## Architecture
 
@@ -207,7 +213,7 @@ onepiece-world/
 
 Default data directory: `~/.local/share/onepiece-world/`. Set `OPW_DATA` or `--data` for an alternative location. SQLite stores configuration, conversation mappings and durable mission records. Attachments, worktrees and private crew-run files are stored separately under the data directory.
 
-Before upgrading, run the backup script, stop the web server, update the source, run the installer and restart with the same data directory and browser origin. Keep one server per database. The backup script covers SQLite only; back up other data separately as needed. Browser-local dialogue history is origin-specific, so changing port or hostname does not migrate it automatically. Do not delete old data until the upgrade is verified.
+Stop the server, back up SQLite with the backup script, and copy attachments and worktrees separately. Upgrade a copy first using an isolated port and data directory. The v1.1.0 migration adds versioned session, event and decision tables while preserving existing IDs. Verify conversations, workspace policies and missions before restarting with the original data directory and browser origin. Existing managed Claude terminals are marked legacy. Start a new managed conversation for delegation. Review interrupted missions before continuing. To roll back, stop the new server and restore the matching database and file backups before starting the previous version. Keep one server per database. The backup script covers SQLite only; back up other data separately as needed. Browser-local dialogue history is origin-specific, so changing port or hostname does not migrate it automatically. Do not delete old data until the upgrade is verified.
 
 ## Security
 
@@ -233,9 +239,9 @@ See [acceptance documentation](docs/ACCEPTANCE.md) and the [orchestration specif
 
 ## Project Status
 
-**OnePiece World v1.0.0 — The Grand Line**
+**OnePiece World v1.1.0-rc.1**
 
-OnePiece World has reached its first stable release, establishing a foundation for gamified multi-agent AI orchestration.
+This release candidate adds runtime-independent Captain and crew orchestration.
 
 The platform features an interactive Thousand Sunny environment, dynamic world and crew animations, role-based task delegation, rich dialogue, workspace management, and human-in-the-loop approvals.
 

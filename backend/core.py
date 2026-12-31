@@ -3,7 +3,7 @@ import json, os, re, shutil, subprocess
 from pathlib import Path
 ADDRESS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 KEYS = frozenset(("up","down","left","right","enter","esc","tab","ctrl+c"))
-RUNTIMES = {"claude": ["claude"], "codex": ["codex", "--no-daemon"], "opencode": ["opencode"]}
+from .runtimes import RUNTIMES
 
 class CoreError(RuntimeError): pass
 def address(value):
@@ -85,8 +85,7 @@ class Core:
             raise CoreError("Unsupported terminal key")
         return self.call("keys",address(a),key)
     def launch(self, workspace, repo, worker_index, worker, path):
-        argv=list(RUNTIMES[worker["runtime"]])
-        if worker.get("model"): argv.extend(["--model",worker["model"]])
+        argv=RUNTIMES[worker["runtime"]].interactive(worker.get("model"))
         return self.launch_command(workspace, repo, worker_index, path, argv, keep=True)
     def launch_command(self, workspace, repo, worker_index, path, argv, keep=False, labels=()):
         raw=parse_json(self.call("run","--bg","--json",*(["--keep"] if keep else []),"--cwd",path,
@@ -99,7 +98,7 @@ class Core:
                 if isinstance(val,str) and ADDRESS.fullmatch(val): return val
         raise CoreError("Launch response not recognized. A session may have started; inspect existing sessions before retrying.")
     def detect(self):
-        return [{"id":x,"installed":bool(shutil.which(x))} for x in RUNTIMES]
+        return RUNTIMES.diagnostics(True)
 
 def git_info(path):
     if not shutil.which("git"): raise CoreError("git not installed")

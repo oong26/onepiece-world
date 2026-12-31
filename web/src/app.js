@@ -52,7 +52,7 @@ const HISTORY='opw-dialogues-v2';
 const CHAT='opw-chat-v3',messages=new Map();
 try{
  for(const [k,v] of Object.entries(JSON.parse(localStorage.getItem(CHAT)||'{}'))){
-  if(Array.isArray(v)&&state.spaces.some(w=>w.persistHistory&&w.id===JSON.parse(k)[0]))messages.set(k,v.filter(m=>['owner','agent'].includes(m.role)&&typeof m.text==='string').slice(-200));
+  if(Array.isArray(v)&&state.spaces.some(w=>w.persistHistory&&w.id===JSON.parse(k)[0]))messages.set(k,v.filter(m=>!m.structured&&['owner','agent'].includes(m.role)&&typeof m.text==='string').slice(-200));
  }
 }catch{}
 function conversationMessages(k){
@@ -64,7 +64,7 @@ function addMessage(k,role,text){
  const list=messages.get(k)||[];list.push({role,text,at:Date.now()});messages.set(k,list.slice(-200));
 }
 function saveMessages(){
- try{localStorage.setItem(CHAT,JSON.stringify(Object.fromEntries([...messages].filter(([k])=>{const [wid,rid,i]=JSON.parse(k);return state.spaces.some(w=>w.persistHistory&&w.id===wid&&w.repositories.some(r=>r.id===rid)&&w.workers[i]);}).map(([k,v])=>[k,v.slice(-200)]))));}catch(e){notice('Could not save chat history: '+e.message);}
+ try{localStorage.setItem(CHAT,JSON.stringify(Object.fromEntries([...messages].filter(([k])=>{const [wid,rid,i]=JSON.parse(k);return state.spaces.some(w=>w.persistHistory&&w.id===wid&&w.repositories.some(r=>r.id===rid)&&w.workers[i]);}).map(([k,v])=>[k,v.filter(m=>!m.structured).slice(-200)]))));}catch(e){notice('Could not save chat history: '+e.message);}
 }
 let displayedChat='';
 function renderChat(k,view){
@@ -76,7 +76,7 @@ function renderChat(k,view){
   displayedChat=signature;area.replaceChildren();
   for(const m of list){
    const bubble=el('article',undefined,'chat-bubble '+m.role);
-   const top=el('div',undefined,'bubble-meta');top.append(el('strong',m.role==='owner'?'Owner':name+(m.recovered?' · Recovered':' · Agent excerpt')),el('time',m.recovered?(m.at||''):m.at?new Date(m.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):m.legacy?'Imported':''));
+   const top=el('div',undefined,'bubble-meta');top.append(el('strong',m.role==='owner'?'Owner':name+(m.structured?' · Complete message':m.recovered?' · Recovered excerpt':' · Agent excerpt')),el('time',m.recovered?(m.at||''):m.at?new Date(m.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):m.legacy?'Imported':''));
    const body=el('div',undefined,'bubble-body');if(m.role==='agent')renderRich(body,m.text,(n,t)=>renderFileLinks(n,t,{workspace:ws()?.id,repo:repo()?.id}));else renderFileLinks(body,m.text,{workspace:ws()?.id,repo:repo()?.id});
    if(m.tools?.length){const d=el('details',undefined,'chat-tools-summary');d.append(el('summary','Tool activity'),el('div',m.tools.join('\n')));area.append(d);}
    const copy=el('button','Copy','bubble-copy');copy.type='button';copy.setAttribute('aria-label','Copy message');
@@ -173,7 +173,7 @@ function openEditor(w){
  if(![...$('editIcon').options].some(o=>o.value===editing.icon))$('editIcon').add(new Option(editing.icon));
  $('persistHistory').checked=editing.persistHistory;$('editIcon').value=editing.icon;$('editColor').value=editing.color;
  $('editError').textContent='';$('allowed').replaceChildren();
- for(const [id,name] of Object.entries(runtimes)){const c=el('input');c.type='checkbox';c.value=id;c.checked=editing.allowed.includes(id);c.disabled=editing.id==='office';c.onchange=()=>syncRuntime();$('allowed').append(field(name,c));}
+ for(const [id,name] of Object.entries(runtimes)){const c=el('input');c.type='checkbox';c.value=id;c.checked=editing.allowed.includes(id);c.onchange=()=>syncRuntime();$('allowed').append(field(name,c));}
  $('defaultModel').value=editing.defaultModel;syncRuntime(editing.defaultRuntime);repoDraft=structuredClone(editing.repositories);renderRepos();$('editor').showModal();
 }
 function allowedValues(){return [...$('allowed').querySelectorAll('input:checked')].map(c=>c.value);}
@@ -236,7 +236,14 @@ function openCrewEditor(){
    button('Remove skill',()=>{skill.value='';}),
    field('Skill content',skill)
   );
-  row.append(grid,skillBox);$('workers').append(row);
+  const readiness=el('p',undefined,'muted');
+  const showReadiness=()=>{
+   const id=grid.querySelector('[data-field=runtime]').value;
+   readiness.textContent=runtimeStatus(id,i===0);
+  };
+  grid.querySelector('[data-field=runtime]').addEventListener('change',showReadiness);
+  showReadiness();
+  row.append(grid,readiness,skillBox);$('workers').append(row);
  });$('settings').showModal();
 };
 $('save').onclick=()=>{try{
@@ -284,10 +291,12 @@ $('send').onclick=async()=>{
   pending.set(k,{before:String(baseline.output||''),prompt,request,started:Date.now()});
   views.set(k,{type:'SUBMITTING',text:'Sending your instruction…'});
   submitted=true;
-  const result=await api('session',{...request,action:'send',orchestrate:i===0,prompt,files:await encodeFiles(files)});
-  if(result.replaced){
-   pending.delete(k);setActive(sc,result.address);drafts.set(key(),prompt);fileDrafts.set(key(),files);
-   await loadConversations(result.address);notice(result.output);return;
+  const result=await api('session',{...request,action:'send',orchestrate:i===0&&!!baseline.managed,prompt,files:await encodeFiles(files)});
+  if(result.managed){
+   pending.delete(k);fileDrafts.delete(k);drafts.delete(k);
+   if(k===key())$('prompt').value='';
+   views.set(k,{type:'CAPTAIN',text:'Waiting for structured output…'});
+   return;
   }
   const visible=prompt+(files.length?'\nAttachments: '+files.map(f=>f.name).join(', '):'');
   conversationMessages(k);addMessage(k,'owner',visible);histories.set(k,(histories.get(k)||'')+'\nOwner: '+visible+'\n');fileDrafts.delete(k);
@@ -295,8 +304,10 @@ $('send').onclick=async()=>{
   views.set(k,{type:'WAITING FOR AGENT',text:'Instruction submitted. Waiting for live terminal output…'});
  }catch(e){
   pending.delete(k);views.set(k,{type:'ERROR',text:e.message+(submitted?' — check the terminal before resending.':'')});
- }finally{running.delete(k);saveHistory();render();if(route==='workspaces')renderManager();}
- if(k===key())statusSession(true);
+ }finally{
+  running.delete(k);saveHistory();render();if(route==='workspaces')renderManager();
+  if(k===key())statusSession(true);
+ }
 };
 $('prompt').addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!$('send').disabled){e.preventDefault();$('send').click();}});
 let route='world',runtimeInfo=[];
@@ -310,9 +321,16 @@ function renderCrewOverview(){
 function renderConversationCrew(){
  const area=$('conversationCrew');area.replaceChildren();ws()?.workers.forEach((a,i)=>{if(a.enabled)area.append(button(a.name,()=>choose(i),selected===i?'active':''));});
 }
+function runtimeStatus(id,captain){
+ const info=runtimeInfo.find(r=>r.id===id);
+ if(!info)return 'Detection unavailable';
+ const role=captain?'Captain':'Crew';
+ return [info.version,role+(info[captain?'captain':'worker']?' eligible':' unavailable'),info.reason].filter(Boolean).join(' · ');
+}
 function renderRuntimes(){
  const area=$('runtimeOverview');area.replaceChildren();
- for(const [id,name] of Object.entries(runtimes)){const card=el('article',undefined,'ws-card');const detected=runtimeInfo.find(r=>r.id===id);card.append(el('h3',name),el('p',detected?(detected.installed?'Installed on this device':'Not detected'):'Detection unavailable','muted'),el('p',ws()?.allowed.includes(id)?'Allowed in current workspace':'Not allowed in current workspace','tag'));const assigned=ws()?.workers.filter(a=>a.enabled&&a.runtime===id)||[];for(const a of assigned)card.append(el('p',a.name+' — '+(a.model||(id===ws().defaultRuntime?ws().defaultModel:'')||'Default model')));area.append(card);}
+ for(const [id,name] of Object.entries(runtimes)){const card=el('article',undefined,'ws-card');const detected=runtimeInfo.find(r=>r.id===id);card.append(el('h3',name),el('p',detected?(detected.installed?'Installed on this device':'Not detected'):'Detection unavailable','muted'),el('p',ws()?.allowed.includes(id)?'Allowed in current workspace':'Not allowed in current workspace','tag'));card.append(el('p',runtimeStatus(id,true),'muted'),el('p',runtimeStatus(id,false),'muted'));
+ const assigned=ws()?.workers.filter(a=>a.enabled&&a.runtime===id)||[];for(const a of assigned)card.append(el('p',a.name+' — '+(a.model||(id===ws().defaultRuntime?ws().defaultModel:'')||'Default model')));area.append(card);}
  const edit=button('Edit runtime policy',()=>{const w=ws();if(w)openEditor(w);});edit.disabled=!ws()||activeRun(ws());area.append(edit);
 }
 function renderOnboarding(){
@@ -382,7 +400,7 @@ function setRuntimeFields(w,a,selectId,modelId){
  const select=$(selectId);select.replaceChildren(...(w?.allowed||[]).map(r=>new Option(runtimes[r],r)));
  select.value=a?.runtime||w?.defaultRuntime||'';$(modelId).value=w&&a?defaultModel(w,a,select.value):'';
 }
-$('launchRuntime').onchange=()=>{if(ws())$('launchModel').value=defaultModel(ws(),ws().workers[selected],$('launchRuntime').value);};
+$('launchRuntime').onchange=()=>{if(ws())$('launchModel').value=defaultModel(ws(),ws().workers[selected],$('launchRuntime').value);renderDialogueControls();};
 function updateOptions(select,options,value){
  const same=select.options.length===options.length&&options.every((o,i)=>select.options[i].value===o.value&&select.options[i].textContent===o.textContent);
  if(!same)select.replaceChildren(...options);
@@ -400,25 +418,30 @@ function renderDialogueControls(){
  $('launchRuntime').disabled=!w||sessionBusy;
  $('launchModel').disabled=!w||sessionBusy;
  const conversation=list.find(c=>c.address===addr);
+ const managed=conversation?.managed||conversation?.structured;
+ const info=runtimeInfo.find(x=>x.id===$('launchRuntime').value);
+ if(selected===0&&info&&!info.captain)$('launchSession').disabled=true;
  const actualLabel=addr?(runtimes[conversation?.runtime]||'Runtime unknown')+' · '+(conversation?.model===null||conversation?.model===undefined?'Model unknown':conversation.model||'Runtime default')+' · '+addr:'No conversation selected';
- $('conversationRuntime').textContent=actualLabel+(addr&&selected===0?(conversation?.dispatcher?' · Crew dispatcher':' · Crew dispatch unavailable for this session'):'');
+ $('conversationRuntime').textContent=actualLabel+(addr&&selected===0?(conversation?.dispatcher?' · Crew dispatcher · Structured dialogue':conversation?.legacy?' · Legacy session · Create a new conversation for delegation':' · Crew dispatch unavailable for this session'):'');
  if(addr&&a){$('identity').textContent=a.name+' — '+a.role+' / '+(runtimes[conversation?.runtime]||'Unknown AI');$('activity').textContent=actualLabel;}
  $('chatMode').setAttribute('aria-pressed',String(!terminalMode));$('terminalMode').setAttribute('aria-pressed',String(terminalMode));
- $('terminalMode').disabled=!addr||sessionBusy;
+ if(!addr&&selected===0)$('conversationRuntime').textContent=runtimeStatus($('launchRuntime').value,true);
+ if(conversation?.structured)$('conversationRuntime').textContent=actualLabel+' · Structured worker report';
+ $('terminalMode').disabled=!addr||sessionBusy||managed;
  $('connectTerminal').disabled=!addr||terminalView.attached;
  $('disconnectTerminal').disabled=!terminalView.attached;
  const unavailable=list.find(c=>c.address===addr)?.status;
  $('activity').dataset.status=unavailable||'unassigned';if(addr)$('activity').textContent=(activityLabels[unavailable]||'Checking')+' · '+actualLabel;
  const blocked=unavailable==='blocked';
- const allowed=!!a?.enabled&&!!addr&&!!r&&!sessionBusy&&!['closed','directory changed','scope mismatch','unverified'].includes(unavailable);
+ const allowed=!!a?.enabled&&!!addr&&!!r&&!sessionBusy&&!['closed','directory changed','scope mismatch','unverified','forbidden'].includes(unavailable);
  const historyRequired=!!w&&selected===0&&!w.persistHistory;
  $('captainHistoryNotice').hidden=!historyRequired;
  $('captainHistorySettings').disabled=sessionBusy||!!(w&&activeRun(w));
  $('captainTerminalNotice').hidden=!(terminalMode&&selected===0&&conversation?.dispatcher);
- $('send').disabled=!allowed||terminalMode||blocked||keyBusy||busy(selected)||pending.has(k)||historyRequired;
+ $('send').disabled=!allowed||conversation?.structured||conversation?.legacy||(managed&&unavailable==='working')||terminalMode||blocked||keyBusy||busy(selected)||pending.has(k)||historyRequired;
  $('prompt').placeholder=historyRequired?'Enable workspace history before sending a Captain request.':blocked?'Answer the terminal question using the controls above…':'Give your crew an instruction...';
- $('toggleKeys').disabled=!allowed;
- $('terminalControls').hidden=!allowed||!(blocked||keyPanelManual);
+ $('toggleKeys').disabled=!allowed||managed;
+ $('terminalControls').hidden=managed||!allowed||!(blocked||keyPanelManual);
  $('toggleKeys').setAttribute('aria-expanded',String(!$('terminalControls').hidden));
  $('terminalControlTitle').textContent=blocked?'Needs your input':'Terminal controls';
  $('terminalWarning').hidden=!blocked;
@@ -428,13 +451,13 @@ function renderDialogueControls(){
  $('terminalKeyboard').querySelectorAll('button').forEach(b=>b.disabled=!allowed||keyBusy||busy(selected));
  $('prompt').disabled=!w||selected<0;
  $('attachFiles').disabled=!allowed||blocked||busy(selected)||pending.has(k);
- $('toolCommands').disabled=!allowed;
- $('toolKeys').disabled=!allowed;
+ $('toolCommands').disabled=!allowed||managed;
+ $('toolKeys').disabled=!allowed||managed;
  $('liveKeyTools').querySelectorAll('button').forEach(b=>b.disabled=!terminalView.current?.term);
  renderAttachments();
  const view=views.get(k);
  $('replyType').textContent=view?.type||'DIALOGUE';
- $('reply').textContent=view?.text||(addr?'Waiting for terminal output…':r?'Start a new conversation or choose a previous session.':'Choose a project or use + Project to add one.');
+ $('reply').textContent=view?.text||(addr?(managed?'Ready for a Captain request.':'Waiting for terminal output…'):r?'Start a new conversation or choose a previous session.':'Choose a project or use + Project to add one.');
  $('sessionStatus').textContent=addr?addr+' · '+(list.find(x=>x.address===addr)?.status||'checking'):'No active conversation';
  renderChat(k,view);
 }
@@ -489,7 +512,28 @@ function observeTurn(k,row,output){
   else views.set(k,{type:'SESSION',text:'No readable new response. Open Live terminal for full output.'});
  }
 }
-const observing=new Set();
+const observing=new Set(),eventCursors=new Map();
+async function replayManaged(k,request,row){
+ let after=eventCursors.get(k)||0;
+ const data=await api('session',{...request,action:'events',after});
+ if(k!==key())return;
+ const list=conversationMessages(k);
+ for(const event of data.events){
+  if(event.seq<=after)continue;
+  after=event.seq;
+  if(event.kind==='owner'||event.kind==='message'){
+   list.push({role:event.kind==='owner'?'owner':'agent',text:event.body,at:event.created*1000,structured:true});
+  }
+  if(event.kind==='error')views.set(k,{type:'ERROR',text:event.body});
+  if(event.kind==='started')views.set(k,{type:'CAPTAIN',text:'Working…'});
+  if(event.kind==='completed')views.set(k,{type:'CAPTAIN',text:'Turn complete. Review pending decisions in Missions.'});
+  if(event.kind==='canceled')views.set(k,{type:'CAPTAIN',text:'Turn canceled.'});
+ }
+ eventCursors.set(k,after);messages.set(k,list);
+ if(row.error)views.set(k,{type:'ERROR',text:row.error});
+ if(row.status==='closed')views.set(k,{type:'WORKER',text:'Recorded worker output'});
+ renderDialogueControls();
+}
 async function statusSession(read=false){
  const sc=scope(),k=key(),addr=activeAddress();
  if(!repo()||!addr||sessionBusy||terminalMode||running.has(k)||observing.has(k))return;
@@ -500,6 +544,11 @@ async function statusSession(read=false){
   if(k!==key()||sc!==scope())return;
   const item=(conversationLists.get(sc)||[]).find(c=>c.address===addr);if(item)item.status=row.status;
   renderDialogueControls();
+  if(row.managed||item?.structured){
+   $('terminalOutput').hidden=true;
+   await replayManaged(k,request,row);
+   return;
+  }
   if((!read&&row.status!=='blocked')||k!==key())return;
   const data=await api('session',{...request,action:'read'});if(k!==key())return;
   const output=String(data.output||'');screens.set(k,output);$('terminalOutput').hidden=false;$('terminalOutput').textContent=output;
@@ -732,11 +781,26 @@ async function renderMissions(){
  if(w?.workers[selected]?.enabled)$('missionWorker').value=selected;
  if(!w){area.textContent='Select a workspace';return;}
  try{await ready();const rows=await api('missions?workspace='+encodeURIComponent(w.id));if(generation!==missionGeneration||w.id!==ws()?.id)return;
-   area.replaceChildren();const columns=[['Queued',['queued','blocked']],['Dispatched',['sent','uncertain','dispatching','coordinating','waiting','reviewing','running','needs_input','review']],['Closed',['completed','canceled','failed']]].map(([title,statuses])=>{const lane=el('section',undefined,'mission-lane');lane.append(el('h3',title+' · '+rows.filter(m=>statuses.includes(m.status)).length));area.append(lane);return {lane,statuses};});
+   area.replaceChildren();const columns=[['Queued',['queued','blocked','approval']],['Dispatched',['sent','uncertain','dispatching','coordinating','waiting','reviewing','running','needs_input','review']],['Closed',['completed','canceled','failed']]].map(([title,statuses])=>{const lane=el('section',undefined,'mission-lane');lane.append(el('h3',title+' · '+rows.filter(m=>statuses.includes(m.status)).length));area.append(lane);return {lane,statuses};});
    for(const m of rows){
      const card=el('article',undefined,'ws-card');card.append(el('h3',m.title),el('span',m.status,'tag'),el('p',w.workers[m.worker]?.name+' · '+(w.repositories.find(r=>r.id===m.repo)?.name||'Removed repository'),'muted'),el('p',m.prompt),el('p',m.note,'muted'));
      const act=async(action)=>{if(action==='dispatch'&&!confirm('Send this mission to its bound live agent?'))return;
-       try{await ready();await api('missions',{action,id:m.id});await renderMissions();}catch(e){notice(e.message);await renderMissions();}};
+       try{await ready();await api('missions',{action,id:m.id,workspace:w.id,decision:m.decisions?.find(d=>d.status==='pending')?.id});await renderMissions();}catch(e){notice(e.message);await renderMissions();}};
+     if(m.status==='approval'){
+      const decision=m.decisions?.find(d=>d.status==='pending');
+      if(decision?.action==='worker_launch'){
+       const scope=JSON.parse(decision.scope);
+       card.append(el('p','Worker can write to this checkout. Git metadata is protected.','muted'));
+       card.append(el('p','Attempt '+scope.attempt+' · '+scope.directory),el('p','Acceptance criteria · '+m.criteria));
+      }
+      card.append(button('Approve',()=>act('approve')),button('Deny',()=>act('deny'),'danger'));
+     }
+     if(m.status==='uncertain'&&m.kind==='request')card.append(button('Reconcile',()=>{
+      if(confirm('Have you inspected the mission and confirmed delivery? Continue by sending new instructions in Dialogue.'))act('reconcile');
+     }));
+     for(const decision of m.decisions||[]){
+      if(decision.status!=='pending')card.append(el('p',decision.action+' · '+decision.status,'muted'));
+     }
      if(m.parent)card.append(el('p','Captain request · '+m.parent.slice(0,8)+(m.address?' · '+m.address:''),'muted'));
      if(m.events?.length)card.append(el('p',m.events.map(e=>e.status).join(' → '),'muted'));
      if(m.kind&&!['completed','failed','canceled'].includes(m.status))card.append(button('Cancel',()=>act('cancel'),'danger'));
@@ -819,7 +883,7 @@ function selectWorldCrew(i){
 }
 const worldView=createWorld($('world'),selectWorldCrew,()=>ws()?.workers||[],()=>selected,i=>currentActivity(i),name=>{$('shipName').textContent=name;},openAttention);
 setInterval(()=>$('clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),1000);
-api('runtimes').then(a=>{runtimeInfo=a;$('status').textContent=a.map(x=>x.id+': '+(x.installed?'✓':'—')).join(' · ');if(route==='runtimes')renderRuntimes();if(route==='setup')renderOnboarding();}).catch(()=>{$('status').textContent='Runtime detection unavailable';});
+api('runtimes').then(a=>{runtimeInfo=a;$('status').textContent=a.map(x=>x.id+': '+(x.installed?'✓':'—')).join(' · ');if(route==='runtimes')renderRuntimes();if(route==='setup')renderOnboarding();renderDialogueControls();}).catch(()=>{$('status').textContent='Runtime detection unavailable';});
 if(!storageFailed)commit(state);if(firstLaunch&&!location.hash)history.replaceState(null,'','#/setup');navigate();spritesReady.then(()=>{$('attentionList').dataset.signature='';render();});
 
 let previewScope=null,previewText='',previewSource=false,previewGeneration=0;

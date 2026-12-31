@@ -43,7 +43,7 @@ Do not declare final release ready until actual target checks pass. Remaining ro
 
 ## RC.5 Dual-mode conversations
 - [ ] Click Crew setup on World and Edit crew on Crew Members. Change a role/default runtime/model, save, reopen and reload.
-- [ ] In a non-Office workspace select a different allowed runtime for New conversation. Verify correct actual process/model and defaults stay unchanged. Office must not offer Codex/OpenCode.
+- [ ] In a non-Office workspace select a different allowed runtime for New conversation. Verify correct actual process/model and defaults stay unchanged. Check that Office offers exactly the runtimes in its saved policy.
 - [ ] Launch from Command Deck with a runtime override; reload and verify the saved session label. Older records display unknown model if not recorded.
 - [ ] Install pinned xterm.js using scripts/install-terminal.sh. Open a disposable CLI session; use Live terminal > Connect, type a harmless prompt, use keyboard arrows and explicit approval. Compare actual CLI to browser. Return to Dialogue and confirm same conversation, no new launch.
 - [ ] Detach and switch workspaces; verify original core session stays live. Confirm no keys reach an old session after switching. Test unsupported hc and missing vendor asset error.
@@ -69,7 +69,7 @@ Do not declare final release ready until actual target checks pass. Remaining ro
 
 ## Registered crew acceptance
 
-Use a disposable Git project and workspace with persistent history and execution enabled. Launch a new Claude Captain from its original crew slot. Resolve the runtime trust prompt for the disposable project. Assign a custom engineering role to an enabled worker and leave its model blank to exercise default resolution.
+Use a disposable Git project and workspace with persistent history and execution enabled. Launch a managed Captain from the first crew slot. Check eligibility and provider authentication before sending the request. Assign a custom engineering role to an enabled worker and leave its model blank to exercise default resolution.
 
 Run the browser check with `TEST_URL` pointing to the disposable local World server, `TEST_PROMPT` containing the ordinary owner request, and `TEST_WORKER` set to the expected zero-based slot. Set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` if using an existing Playwright and Chrome installation.
 
@@ -77,6 +77,20 @@ Run the browser check with `TEST_URL` pointing to the disposable local World ser
 node tests/browser-crew.cjs
 ```
 
-The check submits the request through dialogue, verifies parent and worker identities, waits for review and a persisted final report, and checks the rendered Mission Board. For an endpoint change, independently invoke the changed handler and assert its response. Repeat after moving the suitable role to a different enabled slot. Change the worker to Codex to check mixed-runtime dispatch. Keep the selected workspace open for any owner approvals.
+The check submits the request through dialogue, verifies parent and worker identities, waits for review and a persisted final report, and checks the rendered Mission Board. For an endpoint change, independently invoke the changed handler and assert its response. Repeat after moving the suitable role to a different enabled slot. Change the worker to Codex to check mixed-runtime dispatch. Approve each worker launch explicitly in Mission Board. Check the checkout and criteria before approving.
 
 `bash scripts/install.sh` runs the backend and migration regressions, MCP transport test and scheduler tests. `npm --prefix web test` runs frontend unit tests. A fresh authenticated OpenCode worker run remains an outstanding runtime acceptance check.
+
+## v1.1.0-rc.1 runtime verification
+
+Local macOS checks used Herdr 0.1.23, Claude Code 2.1.358, Codex 0.180.0 and OpenCode 2.2.5. The CLI probes and filesystem isolation checks passed. Offline startup showed Claude crew tools, Codex authentication requirements and OpenCode structured model errors. Standalone OpenCode MCP discovery returned no configured servers. The candidate uses an authenticated JSON turn bridge for OpenCode.
+
+The adapter doubles exercise the nine runtime pairings. Browser tests use disposable data. A representative database created by the v1.0.0 store was migrated and restored from backup. These checks leave authenticated provider delegation pending.
+
+Before release, use a disposable Git checkout with harmless data and explicit authorization for provider usage.
+
+- [ ] Run Claude Captain with Codex worker, Codex Captain with OpenCode worker and OpenCode Captain with Claude worker. Record CLI versions, models, OS, test evidence and limitations.
+- [ ] Approve each worker attempt, reject one result, approve the revision, accept the result and verify the dependent task starts only after acceptance.
+- [ ] Verify a direct Captain write and worker writes outside the checkout or into Git metadata fail. Inspect the checkout and ensure no commit, push or deployment occurred.
+- [ ] Verify interrupted turns require reconciliation and restarting restores the conversation and review history without duplicate dispatch.
+- [ ] Check the final report against actual test results and changed files. Keep the release candidate designation until all mandatory checks pass.

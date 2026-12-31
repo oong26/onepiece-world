@@ -1,0 +1,164 @@
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import Mock
+
+from backend.runtimes import RUNTIMES, Registry, Event, RunRequest, sandbox_profile
+from backend.server import App, validate
+from backend.store import Store
+from test_backend import config, Fake
+
+
+class Adapter:
+    def __init__(self, name):
+        self.id = name
+        self.requests = []
+        self.closed = threading.Event()
+        self.response = [Event("message", "Result", "one"), Event("message", "Result", "one"),
+                         Event("completed")]
+
+    def probe(self):
+        return {"captain": True, "worker": True}
+
+    def start(self, request):
+        self.requests.append(request)
+        return request
+
+    def send(self, handle, message):
+        self.token = json.loads(handle.bridge.read_text())["token"]
+
+    def events(self, handle):
+        yield from self.response
+
+    def close(self, handle):
+        self.closed.set()
+
+    def cancel(self, handle):
+        self.closed.set()
+
+
+class RuntimeTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.repo = self.root/"repo"
+        self.repo.mkdir()
+        self.store = Store(self.root/"data"/"db")
+        self.config = config(self.repo)
+        self.workspace = self.config["spaces"][0]
+        self.workspace["allowed"] = [*RUNTIMES, "fourth"]
+        self.scope = {"workspace":"office","repo":"repo","worker":0}
+        self.core = Fake(self.repo)
+        self.core.launch_command = Mock(return_value="t2")
+        self.app = App(self.store,self.core,True)
+        self.app.crew.port = 8080
+        self.registry = Registry()
+        for name in self.workspace["allowed"]:
+            self.registry.register(Adapter(name))
+        self.app.crew.adapters = self.registry
+
+    def wait(self, addr):
+        limit = time.monotonic()+3
+        while addr in self.app.crew.managed.running and time.monotonic()<limit:
+            time.sleep(.01)
+        self.assertNotIn(addr,self.app.crew.managed.running)
+
+    def test_mixed_runtime_contracts(self):
+        for captain in self.registry:
+            for worker in RUNTIMES:
+                with self.subTest(captain=captain,worker=worker):
+                    member = self.workspace["workers"][0]
+                    member.update(runtime=captain,skill="Read fixture",model="custom")
+                    self.workspace["workers"][1]["runtime"] = worker
+                    self.store.put(self.config,self.store.get()["revision"])
+                    addr = self.app.session({**self.scope,"action":"new"})["address"]
+                    adapter = self.registry[captain]
+                    def events(handle):
+                        task = self.app.crew.call(adapter.token,"dispatch_task",{
+                            "key":"task","worker":1,"title":"Check","criteria":"Evidence",
+                            "requirements":"Review","depends":[]})
+                        self.assertEqual(task["status"],"approval")
+                        yield from adapter.response
+                    adapter.events = events
+                    self.app.session({**self.scope,"action":"send","conversation":addr,"prompt":"Audit"})
+                    self.wait(addr)
+                    self.assertEqual(adapter.requests[-1].model,"custom")
+                    self.assertIn("Read fixture",adapter.requests[-1].prompt)
+                    self.assertEqual(self.app.session({**self.scope,"action":"status","conversation":addr})["error"],"")
+                    items = self.store.missions("office")
+                    task = next(m for m in items if m["parent"] and m["status"]=="approval")
+                    self.assertEqual(task["worker"],1)
+                    self.assertFalse(self.core.launch_command.called)
+                    with self.assertRaises(ValueError):
+                        self.app.crew.call(adapter.token,"list_crew",{})
+                    self.app.crew.cancel(task)
+                    self.app.crew.cancel(self.store.mission(task["parent"]))
+
+    def test_structured_replay_and_saved_configuration(self):
+        self.workspace["allowed"] = list(RUNTIMES)
+        self.store.put(validate(self.config),0)
+        addr = self.app.session({**self.scope,"action":"new","runtime":"codex","model":"chosen"})["address"]
+        self.workspace["workers"][0]["runtime"]="opencode"
+        self.store.put(validate(self.config),1)
+        self.app.session({**self.scope,"action":"send","conversation":addr,"prompt":"Read"})
+        self.wait(addr)
+        self.assertEqual(self.registry["codex"].requests[-1].model,"chosen")
+        app = App(Store(self.store.path),self.core,True)
+        events = app.session({**self.scope,"action":"events","conversation":addr})["events"]
+        self.assertEqual([e["kind"] for e in events],["owner","started","message","completed"])
+        self.assertEqual(app.session({**self.scope,"action":"events","conversation":addr,"after":events[-1]["seq"]})["events"],[])
+        with self.assertRaises(ValueError):
+            app.session({**self.scope,"action":"events","conversation":addr,"worker":1})
+        with self.assertRaises(ValueError):
+            app.session({**self.scope,"action":"answer","conversation":addr,"answer":"test"})
+
+    def test_incomplete_delivery_requires_reconciliation(self):
+        self.store.put(self.config,0)
+        addr = self.app.session({**self.scope,"action":"new"})["address"]
+        self.registry["claude"].response = [Event("message","Partial","1")]
+        self.app.session({**self.scope,"action":"send","prompt":"Read"})
+        self.wait(addr)
+        parent = self.app.crew.active(addr)
+        self.assertEqual(parent["status"],"uncertain")
+        with self.assertRaises(ValueError):
+            self.app.session({**self.scope,"action":"send","prompt":"Retry"})
+        self.app.mission({"workspace":"office","action":"reconcile","id":parent["id"]})
+        self.assertEqual(self.store.mission(parent["id"])["status"],"needs_input")
+
+    def test_turn_transport_validates_schema_and_uses_dispatcher(self):
+        self.store.put(self.config,0)
+        adapter=self.registry["opencode"]
+        adapter.turn_tools=True
+        def events(handle):
+            message=({"action":"list_crew","arguments":{}} if len(adapter.requests)==1
+                     else {"message":"Reviewed the crew"})
+            yield Event("message",json.dumps(message),"one")
+            yield Event("completed")
+        adapter.events=events
+        adapter.send=lambda handle,prompt:None
+        addr=self.app.session({**self.scope,"action":"new","runtime":"opencode"})["address"]
+        self.app.session({**self.scope,"action":"send","prompt":"List the crew"})
+        self.wait(addr)
+        self.assertEqual(len(adapter.requests),2)
+        self.assertEqual([e["kind"] for e in self.store.replay(addr,0)],
+                         ["owner","started","tool","message","completed"])
+        for invalid in ('{"action":"write","arguments":{}}','{"action":"list_crew","arguments":{"workspace":"other"}}'):
+            with self.assertRaises(ValueError):
+                self.app.crew.managed.parse_turn(invalid)
+
+    def test_native_event_translation(self):
+        samples = {
+            "codex":{"type":"item.completed","item":{"id":"a","type":"agent_message","text":"ok"}},
+            "claude":{"type":"assistant","message":{"id":"a","content":[{"type":"text","text":"ok"}]}},
+            "opencode":{"type":"text","part":{"id":"a","text":"ok"}},
+        }
+        for name,item in samples.items():
+            self.assertEqual(next(RUNTIMES[name].translate(item)).text,"ok")
+        with self.assertRaises(ValueError):
+            self.registry.register(Adapter("claude"))
+        with self.assertRaises(ValueError):
+            sandbox_profile(RunRequest(self.repo,self.repo/"scratch","",""))

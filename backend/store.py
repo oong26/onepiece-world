@@ -8,6 +8,8 @@ class Store:
         self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.lock=threading.RLock()
         with self.db() as db:
+            version=db.execute("PRAGMA user_version").fetchone()[0]
+            if version>1:raise Conflict("Database requires a newer Onepiece World version")
             migrate=db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='conversations'").fetchone() is None
             db.executescript("""
             CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, body TEXT NOT NULL);
@@ -57,11 +59,33 @@ class Store:
                     DELETE FROM captain_sessions WHERE address=old.address;
                 END;
             """)
+            if version==0:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE managed_sessions (
+                    address TEXT PRIMARY KEY REFERENCES conversations(address) ON DELETE CASCADE,
+                    directory TEXT NOT NULL, member TEXT NOT NULL)""")
+                db.execute("""CREATE TABLE runtime_events (
+                    seq INTEGER PRIMARY KEY, address TEXT NOT NULL REFERENCES conversations(address) ON DELETE CASCADE,
+                    run TEXT NOT NULL, mission TEXT, runtime TEXT NOT NULL, kind TEXT NOT NULL,
+                    identity TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+                    UNIQUE(address,run,identity))""")
+                db.execute("CREATE INDEX runtime_replay ON runtime_events(address,seq)")
+                db.execute("""CREATE TABLE decisions (
+                    id TEXT PRIMARY KEY, mission TEXT NOT NULL REFERENCES missions(id) ON DELETE CASCADE,
+                    action TEXT NOT NULL, scope TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL,
+                    resolved INTEGER)""")
+                db.execute("PRAGMA user_version=1")
+            for table,required in (("managed_sessions",{"address","directory","member"}),
+                                   ("runtime_events",{"seq","address","run","mission","runtime","kind","identity","body","created"}),
+                                   ("decisions",{"id","mission","action","scope","status","created","resolved"})):
+                if not required.issubset(row[1] for row in db.execute("PRAGMA table_info("+table+")")):
+                    raise Conflict("Invalid database schema: "+table)
         os.chmod(self.path,0o600)
     @contextmanager
     def db(self):
         db=sqlite3.connect(self.path,timeout=10)
         try:
+            db.execute("PRAGMA foreign_keys=ON")
             with db: yield db
         finally: db.close()
     def get(self):
@@ -80,6 +104,10 @@ class Store:
                 w=existing.get(wid)
                 if not w or not any(r["id"]==rid for r in w["repositories"]):
                     db.execute("DELETE FROM bindings WHERE workspace=? AND repo=? AND worker=?",(wid,rid,worker))
+            for wid,rid in db.execute("SELECT DISTINCT workspace,repo FROM missions WHERE kind IS NOT NULL AND status NOT IN ('completed','failed','canceled')"):
+                w=existing.get(wid)
+                if not w or not any(r["id"]==rid for r in w["repositories"]):
+                    raise Conflict("Finish or cancel active missions before removing their repository.")
             for addr,wid,rid,worker in db.execute("SELECT address,workspace,repo,worker FROM conversations").fetchall():
                 w=existing.get(wid)
                 if not w or not any(r["id"]==rid for r in w["repositories"]):
@@ -89,6 +117,9 @@ class Store:
                     if db.execute("SELECT 1 FROM missions WHERE workspace=? AND kind IS NOT NULL AND status NOT IN ('completed','canceled','failed')",(wid,)).fetchone():
                         raise Conflict("Finish or cancel active crew assignments before removing their history.")
                     db.execute("DELETE FROM missions WHERE workspace=?",(wid,))
+            for wid,w in existing.items():
+                if not w.get("persistHistory"):
+                    db.execute("DELETE FROM runtime_events WHERE address IN (SELECT address FROM conversations WHERE workspace=?)",(wid,))
             rev=revision+1
             db.execute("INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",(rev,json.dumps(config)))
         return rev
@@ -114,6 +145,18 @@ class Store:
             if other is not None and other!=key:raise Conflict("Terminal belongs to another worker or project.")
             db.execute("INSERT OR IGNORE INTO conversations(address,workspace,repo,worker,title,created,runtime,model) VALUES(?,?,?,?,?,?,?,?)",(addr,*key,title or "Conversation "+addr,int(time.time()),runtime,model))
             db.execute("INSERT INTO bindings VALUES(?,?,?,?) ON CONFLICT(workspace,repo,worker) DO UPDATE SET address=excluded.address",(*key,addr))
+    def event(self,addr,run,mission,runtime,kind,identity,body):
+        with self.db() as db:
+            db.execute("""INSERT INTO runtime_events(address,run,mission,runtime,kind,identity,body,created)
+                          VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(address,run,identity) DO NOTHING""",
+                       (addr,run,mission,runtime,kind,identity,body,int(time.time())))
+
+    def replay(self,addr,after):
+        with self.db() as db:
+            db.row_factory=sqlite3.Row
+            return [dict(row) for row in db.execute("""SELECT seq,run,mission,runtime,kind,body,created
+                FROM runtime_events WHERE address=? AND seq>? ORDER BY seq LIMIT 100""",(addr,after))]
+
     def rename(self,key,addr,title):
         with self.lock,self.db() as db:
             if db.execute("UPDATE conversations SET title=? WHERE workspace=? AND repo=? AND worker=? AND address=?",(title,*key,addr)).rowcount!=1:raise Conflict("Conversation not found")
@@ -127,6 +170,9 @@ class Store:
             missions={r["id"]:dict(r) for r in db.execute("SELECT * FROM missions WHERE workspace=? ORDER BY created DESC,rowid DESC",(workspace,))}
             for event in db.execute("SELECT e.* FROM mission_events e JOIN missions m ON m.id=e.mission WHERE m.workspace=? ORDER BY e.seq",(workspace,)):
                 missions[event["mission"]].setdefault("events",[]).append({"status":event["status"],"created":event["created"]})
+            for decision in db.execute("""SELECT d.* FROM decisions d JOIN missions m ON m.id=d.mission
+                                        WHERE m.workspace=? ORDER BY d.created,d.rowid""",(workspace,)):
+                missions[decision["mission"]].setdefault("decisions",[]).append(dict(decision))
             return list(missions.values())
     def create_mission(self,key,title,prompt):
         id=uuid.uuid4().hex
