@@ -196,12 +196,46 @@ class DispatcherTests(unittest.TestCase):
         try:
             cfg=self.path/"mcp.json"
             cfg.write_text(json.dumps({"url":f"http://127.0.0.1:{http.server_port}/api/crew","token":self.token}))
-            message={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_crew","arguments":{}}}
-            result=subprocess.run([sys.executable,str(HERE/"crew_bridge.py"),str(cfg)],
-                                  input=json.dumps(message)+"\n",text=True,capture_output=True,check=True)
-            reply=json.loads(result.stdout)["result"]
-            self.assertFalse(reply["isError"])
-            self.assertEqual(json.loads(reply["content"][0]["text"])[0]["id"],1)
+            self.app.crew.port=http.server_port
+            def mcp_call(action,args,config=cfg,failed=False):
+                message={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":action,"arguments":args}}
+                result=subprocess.run([sys.executable,str(HERE/"crew_bridge.py"),str(config)],
+                                      input=json.dumps(message)+"\n",text=True,capture_output=True,check=True)
+                reply=json.loads(result.stdout)["result"]
+                self.assertEqual(reply["isError"],failed,reply)
+                return json.loads(reply["content"][0]["text"])
+            self.assertEqual(mcp_call("list_crew",{})[0]["id"],1)
+            task=mcp_call("dispatch_task",self.data)
+            self.assertEqual(task["status"],"approval")
+            self.assertEqual(mcp_call("dispatch_task",self.data)["id"],task["id"])
+            self.assertEqual(self.launches,[])
+            self.app.crew.tick()
+            self.assertEqual(self.launches,[])
+            mcp_call("finish_request",{"report":"premature"},failed=True)
+            self.approve(task)
+            self.assertEqual(len(self.launches),1)
+            folder=self.app.crew.folder(task["id"])
+            worker_cfg=folder/"bridge.json"
+            (folder/"started").write_text("{}")
+            self.core.rows[-1]["status"]="working"
+            self.app.crew.tick()
+            mcp_call("dispatch_task",self.data,worker_cfg,failed=True)
+            mcp_call("accept_result",{"id":task["id"]},worker_cfg,failed=True)
+            report={"summary":"Done","changes":"None","tests":"Passed","blockers":"","outcome":"delivered"}
+            self.assertTrue(mcp_call("report_result",report,worker_cfg)["recorded"])
+            (folder/"pending").rename(folder/"result")
+            self.core.rows[-1]["status"]="done"
+            self.app.crew.tick()
+            self.assertEqual(mcp_call("get_task_result",{"id":task["id"]})["status"],"review")
+            self.assertEqual(mcp_call("accept_result",{"id":task["id"]})["status"],"completed")
+            self.assertEqual(mcp_call("finish_request",{"report":"Reviewed"})["status"],"completed")
+            self.app.session({**self.scope,"action":"send","prompt":"Clarify the next step"})
+            self.assertEqual(mcp_call("request_input",{"question":"Which scope?"})["status"],"needs_input")
+            mcp_call("dispatch_task",self.data,failed=True)
+            self.app.session({**self.scope,"action":"send","prompt":"Scope confirmed"})
+            self.assertEqual(mcp_call("request_owner_approval",{"question":"Approve proposed action?"})["status"],"approval")
+            mcp_call("dispatch_task",self.data,failed=True)
+            self.assertEqual(len(self.launches),1)
         finally:
             http.shutdown()
             http.server_close()

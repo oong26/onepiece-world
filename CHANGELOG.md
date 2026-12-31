@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### v1.1.0-rc.2
 
+- Allow noninteractive Codex to deliver registered crew operations and worker reports to the World dispatcher, while preserving per-attempt Owner approval, capability scope, dependencies and mission-state checks.
+- Fix standalone worker imports and clarify that dispatch creates a pending assignment rather than launching a worker.
+
 - Supply bounded UTF-8 attachment contents directly to managed Captain turns, avoiding interactive approval for explicitly uploaded text.
 - Annotate read-only crew MCP tools and configure Codex approval only for those scoped reads; show tool outcomes in live run logs without recording payloads.
 

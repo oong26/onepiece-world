@@ -10,7 +10,11 @@ import signal
 import subprocess
 import sys
 import tempfile
-from .crew_bridge import READ_ONLY_TOOLS
+if __package__:
+    from .crew_bridge import CAPTAIN_TRANSPORT_TOOLS, WORKER_TRANSPORT_TOOLS
+else:
+    # crew_runtime.py is also launched as a standalone script by Herdr.
+    from crew_bridge import CAPTAIN_TRANSPORT_TOOLS, WORKER_TRANSPORT_TOOLS
 from typing import Protocol
 
 SANDBOX = "/usr/bin/sandbox-exec"
@@ -350,11 +354,12 @@ class Codex(CLI):
             command, *args = bridge_command(request)
             argv.extend(["-c", "mcp_servers.crew.command=" + json.dumps(command),
                          "-c", "mcp_servers.crew.args=" + json.dumps(args)])
-            if not request.worker:
-                # Only World-owned, capability-scoped read tools are preapproved.
-                # Mutation and owner decisions keep their existing approval gates.
-                for tool in sorted(READ_ONLY_TOOLS):
-                    argv.extend(["-c", f'mcp_servers.crew.tools.{tool}.approval_mode="approve"'])
+            # Allow delivery of explicitly reviewed World MCP operations in
+            # noninteractive exec. World still enforces capability, state,
+            # dependency and owner approval checks; no shell approval is changed.
+            allowed = WORKER_TRANSPORT_TOOLS if request.worker else CAPTAIN_TRANSPORT_TOOLS
+            for tool in sorted(allowed):
+                argv.extend(["-c", f'mcp_servers.crew.tools.{tool}.approval_mode="approve"'])
         return [*argv, "-"]
 
     def translate(self, item):

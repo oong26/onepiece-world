@@ -12,7 +12,7 @@ from backend.runtimes import RUNTIMES, Registry, Event, RunRequest, sandbox_prof
 from backend.server import App, validate
 from backend.store import Store
 from backend.files import read_scoped_text, save_files, attachment_text_context, ATTACHMENT_CONTEXT_LIMIT
-from backend.crew_bridge import handle, READ_ONLY_TOOLS
+from backend.crew_bridge import handle, READ_ONLY_TOOLS, CAPTAIN_TRANSPORT_TOOLS, WORKER_TRANSPORT_TOOLS, FIELDS
 from test_backend import config, Fake
 
 
@@ -298,11 +298,32 @@ class RuntimeTests(unittest.TestCase):
         request=RunRequest(self.repo,scratch,"","",bridge)
         argv=RUNTIMES["codex"].command(request,env.copy())
         approvals={arg.split(".")[3] for arg in argv if arg.endswith('.approval_mode="approve"')}
-        self.assertEqual(approvals,READ_ONLY_TOOLS)
+        self.assertEqual(approvals,CAPTAIN_TRANSPORT_TOOLS)
+        self.assertEqual(approvals,set(FIELDS))
+        self.assertNotIn("report_result",approvals)
+        self.assertNotIn("default_tools_approval_mode"," ".join(argv))
         self.assertIn("read-only",argv)
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox",argv)
         worker=RunRequest(self.repo,scratch,"","",bridge,worker=True)
-        self.assertFalse(any("approval_mode" in arg for arg in RUNTIMES["codex"].command(worker,env.copy())))
+        worker_argv=RUNTIMES["codex"].command(worker,env.copy())
+        self.assertEqual({arg.split(".")[3] for arg in worker_argv if arg.endswith('.approval_mode="approve"')},
+                         WORKER_TRANSPORT_TOOLS)
+        self.assertEqual(WORKER_TRANSPORT_TOOLS,{"report_result"})
+        self.assertIn("workspace-write",worker_argv)
+        self.assertEqual({tool["name"] for tool in handle("tools/list",{}, {"worker":True})["tools"]},
+                         WORKER_TRANSPORT_TOOLS)
+        self.assertFalse(next(tool for tool in tools.values() if tool["name"]=="dispatch_task")["annotations"]["readOnlyHint"])
+        without_bridge=RUNTIMES["codex"].command(RunRequest(self.repo,scratch,"",""),env.copy())
+        self.assertFalse(any("approval_mode" in arg for arg in without_bridge))
+
+    def test_standalone_worker_imports(self):
+        import subprocess, sys
+        backend=Path(__file__).resolve().parents[1]/"backend"
+        # Herdr starts the file directly, so Python imports runtimes without
+        # a package context instead of importing backend.runtimes.
+        result=subprocess.run([sys.executable,"-c","import crew_runtime; assert crew_runtime.RUNTIMES['codex'].id == 'codex'"],
+                              cwd=backend,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
 
     def test_codex_tool_log_reports_outcome_without_payload(self):
         for status,error,expected in [("completed",None,"completed"),("failed",{"message":"secret"},"failed"),
