@@ -5,6 +5,7 @@ import {crewActivity,needsAttention,activityLabels} from './activity.js';
 import {TerminalView} from './terminal-view.js';
 import {latestExcerpt,turnDelta,errorMessage,legacyMessages} from './dialogue.js';
 import {createWorld,sprite,spritesReady} from './world.js';
+import {setupChatScroll} from './chat-scroll.js';
 import {setupMonitoring} from './monitoring.js';
 import {handoverEligible, handoverPayload} from './runtime-settings.js';
 import {runtimes,uid,fresh,normalize,load,save,duplicate,selectActive,resolveRepository,historyKey,exportConfig,importConfig,updateRuntimeCatalog,rememberRuntimeIds} from './workspaces.js';
@@ -82,12 +83,11 @@ function saveMessages(){
  try{localStorage.setItem(CHAT,JSON.stringify(Object.fromEntries([...messages].filter(([k])=>{const [wid,rid,i]=JSON.parse(k);return state.spaces.some(w=>w.persistHistory&&w.id===wid&&w.repositories.some(r=>r.id===rid)&&w.workers[i]);}).map(([k,v])=>[k,v.filter(m=>!m.structured).slice(-200)]))));}catch(e){notice('Could not save chat history: '+e.message);}
 }
 let displayedChat='';
-function renderChat(k,view){
+const chatScroll=setupChatScroll($('chatScroll'),$('goLatest'));
+function renderChat(k,view,intent){
  const saved=conversationMessages(k), recovered=claudeTurns(screens.get(k)||'');
  const list=recovered.length?[...saved,...recovered.filter(m=>!saved.some(x=>x.role==='agent'&&x.text.startsWith(m.id))).map(m=>({...m,role:'agent',recovered:true}))]:saved,area=$('chatMessages'),name=ws()?.workers[selected]?.name||'Crew';
- const signature=JSON.stringify([k,list,name]);if(signature!==displayedChat){
-  const scroll=area.closest('.speech')||area;
-  const atBottom=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<60,changed=JSON.parse(displayedChat||'[""]')[0]!==k;
+ const signature=JSON.stringify([k,list,name]);const changed=signature!==displayedChat;const snap=chatScroll.before(k,changed||intent);if(changed){
   displayedChat=signature;area.replaceChildren();
   for(const m of list){
    const bubble=el('article',undefined,'chat-bubble '+m.role);
@@ -98,12 +98,13 @@ function renderChat(k,view){
    copy.onclick=async()=>{try{await navigator.clipboard.writeText(m.text);copy.textContent='Copied';setTimeout(()=>copy.textContent='Copy',1500);}catch{copy.textContent='Unavailable';}};
    top.append(copy);bubble.append(top,body);area.append(bubble);
   }
-  area.hidden=!list.length;if(atBottom||changed)scroll.scrollTop=scroll.scrollHeight;
+  area.hidden=!list.length;
  }
  const latest=list.at(-1);
  // Unverified screen output is never silently inserted as an AI response.
  $('liveReply').classList.toggle('agent-preview',!!view?.type.includes('AGENT EXCERPT'));
  $('liveReply').hidden=!!(recovered.length&&/EXCERPT|UNVERIFIED TURN/.test(view?.type||''))||!!(latest?.role==='agent'&&view?.text===latest.text&&/EXCERPT/.test(view.type));
+ chatScroll.after(snap);
 }
 try{for(const [k,v] of Object.entries(JSON.parse(localStorage.getItem(HISTORY)||'{}')))if(typeof v==='string'&&state.spaces.some(w=>w.persistHistory&&w.id===JSON.parse(k)[0]))histories.set(k,v);}catch{notice('Could not load stored dialogue history.');}
 function saveHistory(){
@@ -167,14 +168,14 @@ function renderManager(){
   const card=el('article',undefined,'ws-card');card.style.setProperty('--accent',w.color);
   const head=el('h3',w.icon+' '+w.name);card.append(head);
   if(w.description)card.append(el('p',w.description,'muted'));
-  const tags=el('div');if(w.archived)tags.append(el('span','Archived','tag'));if(w.id===ws()?.id)tags.append(el('span','Active','tag'));if(w.id===state.defaultId)tags.append(el('span','Default','tag'));if(activeRun(w))tags.append(el('span','Mission running','tag'));card.append(tags);
+  const tags=el('div');if(w.autoDispatch)tags.append(el('span','Automated dispatch','tag'));if(w.archived)tags.append(el('span','Archived','tag'));if(w.id===ws()?.id)tags.append(el('span','Active','tag'));if(w.id===state.defaultId)tags.append(el('span','Default','tag'));if(activeRun(w))tags.append(el('span','Mission running','tag'));card.append(tags);
   card.append(el('p',w.allowed.map(x=>runtimes[x]).join(' · ')+' | '+w.workers.filter(a=>a.enabled).length+' crew | '+w.repositories.length+' repositories','muted'));
   for(const r of w.repositories)card.append(el('p',r.name+' — '+r.path,'muted'));
   const controls=el('div',undefined,'toolbar');const add=(label,fn,disabled=false,cls='')=>{const b=button(label,fn,cls);b.disabled=disabled;controls.append(b);};
   if(!w.archived){add('Switch',()=>{switchWorkspace(w.id);},w.id===ws()?.id);add('Set as default',()=>{if(commit({...state,defaultId:w.id,currentId:w.id,startupDefault:true})){selected=0;render();restoreDraft();renderManager();}},w.id===state.defaultId);}
   add('Edit / Rename',()=>openEditor(w),activeRun(w));
   add('Duplicate',()=>{const copy=duplicate(w);if(commit({...state,spaces:[...state.spaces,copy],currentId:copy.id})){selected=0;render();restoreDraft();renderManager();}});
-  add(w.archived?'Restore':'Archive',()=>{if(!w.archived&&!confirm('Archive '+w.name+'? Configuration and stored dialogue history will be retained. Non-persistent dialogue stays in this browser session.'))return;if(update({...w,archived:!w.archived})){selected=0;render();restoreDraft();renderManager();}},activeRun(w));
+  add(w.archived?'Restore':'Archive',()=>{if(!w.archived&&!confirm('Archive '+w.name+'? Configuration and stored dialogue history will be retained. Non-persistent dialogue stays in this browser session.'))return;if(update({...w,archived:!w.archived,autoDispatch:false})){selected=0;render();restoreDraft();renderManager();}},activeRun(w));
   add('Delete',()=>{if(!confirm('Delete '+w.name+' configuration and its local dialogue history? Repository files will NOT be deleted.'))return;if(commit({...state,spaces:state.spaces.filter(s=>s.id!==w.id)})){for(const map of [histories,drafts])for(const k of map.keys())if(JSON.parse(k)[0]===w.id)map.delete(k);saveHistory();selected=0;render();restoreDraft();renderManager();}},activeRun(w),'danger');
   card.append(controls);list.append(card);
  }
@@ -186,7 +187,7 @@ function openEditor(w){
  $('editorTitle').textContent=w?'Edit workspace':'Create workspace';
  $('editName').value=w?.name||'';$('editDescription').value=editing.description;
  if(![...$('editIcon').options].some(o=>o.value===editing.icon))$('editIcon').add(new Option(editing.icon));
- $('persistHistory').checked=editing.persistHistory;$('editIcon').value=editing.icon;$('editColor').value=editing.color;
+ $('persistHistory').checked=editing.persistHistory;$('autoDispatch').checked=editing.autoDispatch===true;$('autoDispatch').disabled=!editing.persistHistory;$('editIcon').value=editing.icon;$('editColor').value=editing.color;
  $('editError').textContent='';$('allowed').replaceChildren();
  for(const [id,name] of Object.entries(runtimes)){if(runtimeInfo.some(r=>r.id===id&&r.enabled===false)&&!editing.allowed.includes(id))continue;const c=el('input');c.type='checkbox';c.value=id;c.checked=editing.allowed.includes(id);c.onchange=()=>syncRuntime();$('allowed').append(field(name,c));}
  $('defaultModel').value=editing.defaultModel;syncRuntime(editing.defaultRuntime);repoDraft=structuredClone(editing.repositories);renderRepos();$('editor').showModal();
@@ -195,6 +196,7 @@ function allowedValues(){return [...$('allowed').querySelectorAll('input:checked
 function syncRuntime(preferred=$('defaultRuntime').value){
  const s=$('defaultRuntime');s.replaceChildren();allowedValues().forEach(v=>s.add(new Option(runtimes[v],v)));s.value=allowedValues().includes(preferred)?preferred:allowedValues()[0]||'';if(preferred!==s.value)$('defaultModel').value='';
 }
+$('persistHistory').onchange=()=>{$('autoDispatch').disabled=!$('persistHistory').checked;if(!$('persistHistory').checked)$('autoDispatch').checked=false;};
 $('defaultRuntime').onchange=()=>{$('defaultModel').value='';};
 function renderRepos(){
  $('repos').replaceChildren();
@@ -211,7 +213,8 @@ $('workspaceForm').onsubmit=e=>{
   const changed=existing?.workers.filter(a=>a.enabled&&!allowed.includes(a.runtime))||[];
   if(changed.length&&!confirm('Reassign '+changed.length+' crew member(s) to the default runtime and clear their old model selection?'))return;
   for(const r of repoDraft){const old=editing.repositories.find(x=>x.id===r.id);if(old&&old.path.trim()!==r.path.trim())r.id=uid();}
-  const next=normalize({...editing,workers:existing?editing.workers:editing.workers.map(a=>({...a,runtime:$('defaultRuntime').value})),name:$('editName').value,description:$('editDescription').value,icon:$('editIcon').value,color:$('editColor').value,persistHistory:$('persistHistory').checked,allowed,defaultRuntime:$('defaultRuntime').value,defaultModel:$('defaultModel').value,repositories:repoDraft});
+  if($('autoDispatch').checked&&!existing?.autoDispatch&&!confirm('Enable automatic worker launch approvals for this workspace? Agents can edit the configured checkout and incur provider usage. Sensitive and explicit Owner decisions remain manual.'))return;
+  const next=normalize({...editing,autoDispatch:$('autoDispatch').checked,workers:existing?editing.workers:editing.workers.map(a=>({...a,runtime:$('defaultRuntime').value})),name:$('editName').value,description:$('editDescription').value,icon:$('editIcon').value,color:$('editColor').value,persistHistory:$('persistHistory').checked,allowed,defaultRuntime:$('defaultRuntime').value,defaultModel:$('defaultModel').value,repositories:repoDraft});
   const ok=existing?update(next):commit({...state,spaces:[...state.spaces,next],currentId:next.id});
   if(ok){saveHistory();$('editor').close();render();restoreDraft();renderManager();}else $('editError').textContent='Configuration was not saved.';
  }catch(e){$('editError').textContent=e.message;}
@@ -409,11 +412,35 @@ function setDialogueLayout(mode){
  $('maximizeDialogue').setAttribute('aria-pressed',String(max));
  $('maximizeDialogue').setAttribute('aria-label',max?'Restore dialogue size':'Expand dialogue');
  $('maximizeDialogue').title=max?'Restore dialogue size':'Expand dialogue';
+ if(!min)requestAnimationFrame(()=>chatScroll.reveal());
 }
 $('minimizeDialogue').onclick=()=>setDialogueLayout($('dialoguePanel').dataset.layout==='minimized'?'normal':'minimized');
 $('maximizeDialogue').onclick=()=>setDialogueLayout($('dialoguePanel').dataset.layout==='expanded'?'normal':'expanded');
 function showDialogue(){if(!['world','deck'].includes(route))return;$(route==='deck'?'deckDialogueDock':'dialogueDock').append($('dialoguePanel'));$('dialoguePanel').hidden=false;if($('dialoguePanel').dataset.layout==='minimized')setDialogueLayout('normal');render();loadConversations();}
+const missionPage=$('missionPage'),gameMissionDialog=$('gameMissionDialog');
+const missionHome=document.createComment('mission board home');missionPage.before(missionHome);
+function closeGameMissionBoard(){
+ if(gameMissionDialog.open)gameMissionDialog.close();
+ if(missionPage.parentNode===gameMissionDialog){missionHome.after(missionPage);missionPage.hidden=route!=='missions';$('closeGameMissions').hidden=true;}
+}
+gameMissionDialog.addEventListener('close',()=>{if(gameMissionDialog.open)return;closeGameMissionBoard();if(route==='world'&&document.body.classList.contains('game-mode'))$('gameMissions').focus();});
+$('closeGameMissions').onclick=closeGameMissionBoard;
+$('gameMissions').onclick=()=>{
+ if(gameMissionDialog.open)return;
+ gameMissionDialog.append(missionPage);missionPage.hidden=false;$('closeGameMissions').hidden=false;
+ gameMissionDialog.showModal();renderMissions();
+};
+let gameCountGeneration=0,gameCountBusy=false;
+async function refreshGameMissionCount(){
+ if(gameCountBusy||route!=='world'||!document.body.classList.contains('game-mode'))return;
+ const wid=ws()?.id,generation=++gameCountGeneration;gameCountBusy=true;
+ try{await ready();if(!wid)throw Error('No workspace');const result=await api('mission-count?workspace='+encodeURIComponent(wid));
+  if(generation===gameCountGeneration&&wid===ws()?.id){$('gameMissions').textContent='Mission Board · '+result.pending;$('gameMissions').classList.toggle('urgent',result.pending>0);}
+ }catch{if(generation===gameCountGeneration){$('gameMissions').textContent='Mission Board · —';$('gameMissions').classList.remove('urgent');}}
+ finally{gameCountBusy=false;}
+}
 function navigate(){
+ closeGameMissionBoard();
  const requested=location.hash.slice(1).replace(/^\//,'');route=pages.includes(requested)?requested:'world';
  if(route!=='world')document.body.classList.remove('game-mode');
  for(const p of document.querySelectorAll('[data-page]'))p.hidden=p.dataset.page!==route;
@@ -422,12 +449,12 @@ function navigate(){
  if(route==='conversations'){$('conversationDock').append($('dialoguePanel'));$('dialoguePanel').hidden=false;}
  else if(route==='world')$('dialogueDock').append($('dialoguePanel'));
  else if(route==='deck')$('deckDialogueDock').append($('dialoguePanel'));
- render();restoreDraft();refreshDeck(true);if(route==='conversations')loadConversations();if(route==='missions')renderMissions();if(route==='shipyard'){clearGit();loadGit();};if(route==='observatory')renderHealth();
+ render();restoreDraft();refreshDeck(true);if(route==='conversations')loadConversations();if(route==='missions')renderMissions();if(route==='shipyard'){clearGit();loadGit();};if(route==='observatory')renderHealth();if(route==='world')refreshGameMissionCount();
 }
 window.addEventListener('hashchange',navigate);
 $('openDialogue').onclick=showDialogue;$('closeDialogue').onclick=()=>{leaveTerminal();$('dialoguePanel').hidden=true;setDialogueLayout('normal');};
 $('collapseNav').onclick=()=>document.body.classList.toggle('nav-collapsed');
-$('gameMode').onclick=()=>{document.body.classList.add('game-mode');location.hash='/world';};
+$('gameMode').onclick=()=>{document.body.classList.add('game-mode');location.hash='/world';refreshGameMissionCount();};
 $('exitGame').onclick=()=>document.body.classList.remove('game-mode');
 window.addEventListener('keydown',e=>{if(!terminalMode&&!e.defaultPrevented&&e.key==='Escape'&&!document.querySelector('dialog[open]')){if(!$('dialoguePanel').hidden&&$('dialoguePanel').dataset.layout==='expanded'){setDialogueLayout('normal');return;}document.body.classList.remove('game-mode');if(['world','deck'].includes(route))$('dialoguePanel').hidden=true;}});
 function ctx(action,extra={}){
@@ -534,10 +561,11 @@ function renderDialogueControls(){
  $('liveKeyTools').querySelectorAll('button').forEach(b=>b.disabled=!terminalView.current?.term);
  renderAttachments();
  const view=views.get(k);
+ const priorReply=$('reply').textContent;
  $('replyType').textContent=view?.type||'DIALOGUE';
  $('reply').textContent=view?.text||(addr?(managed?'Ready for a Captain request.':'Waiting for terminal output…'):r?'Start a new conversation or choose a previous session.':'Choose a project or use + Project to add one.');
  $('sessionStatus').textContent=addr?addr+' · '+(list.find(x=>x.address===addr)?.status||'checking'):'No active conversation';
- renderChat(k,view);
+ renderChat(k,view,priorReply!==$('reply').textContent);
 }
 function setActive(sc,addr){conversationByScope.set(sc,addr||null);if(sc===scope()){render();restoreDraft();}}
 async function sessionAction(action,extra={}){
@@ -783,7 +811,7 @@ async function refreshDeck(force=false){
 }
 $('refreshDeck').onclick=()=>refreshDeck(true);
 $('addRoom').onclick=()=>openRoomWizard('room');
-setInterval(()=>{if(!document.hidden){refreshDeck();if(route==='missions')renderMissions();}},2500);
+setInterval(()=>{if(!document.hidden){refreshDeck();if(route==='missions'||gameMissionDialog.open)renderMissions();refreshGameMissionCount();}},2500);
 async function openDeckConversation(wid,rid,worker,addr,status){
  const w=state.spaces.find(x=>x.id===wid&&!x.archived);if(!w?.workers[worker]?.enabled||!w.repositories.some(r=>r.id===rid))return;
  if(!commit({...state,currentId:wid,spaces:state.spaces.map(x=>x.id===wid?{...x,activeRepo:rid}:x)}))return;
@@ -929,12 +957,13 @@ async function cancelHandover(){
 }
 $('cancelHandover').onclick=cancelHandover;$('handoverClose').onclick=cancelHandover;
 $('handoverDialog').oncancel=e=>{e.preventDefault();cancelHandover();};
-let missionGeneration=0;
+let missionGeneration=0,missionFormWorkspace=null;
 async function renderMissions(){
  const w=ws();const area=$('missionList');const generation=++missionGeneration;
+ $('missionPolicy').textContent=w?.autoDispatch?'Automated dispatch enabled for this workspace · routine worker launches may be queued automatically; explicit decisions remain manual.':'Manual dispatch approval enabled · approve managed worker assignments before launch.';
  $('missionProject').value=repo()?.name||'Select a repository';$('missionHint').textContent=w?.persistHistory?'Missions are saved locally.':'Enable history persistence in workspace settings to save missions.';$('createMission').disabled=!repo()||!w?.persistHistory||!w?.workers.some(a=>a.enabled);
- $('missionWorker').replaceChildren();w?.workers.forEach((a,i)=>{if(a.enabled)$('missionWorker').add(new Option(a.name+' — '+a.role,i));});
- if(w?.workers[selected]?.enabled)$('missionWorker').value=selected;
+ const priorWorker=missionFormWorkspace===w?.id?$('missionWorker').value:String(selected);missionFormWorkspace=w?.id;
+ updateOptions($('missionWorker'),(w?.workers||[]).flatMap((a,i)=>a.enabled?[new Option(a.name+' — '+a.role,i)]:[]),priorWorker);
  if(!w){area.textContent='Select a workspace';return;}
  try{await ready();const rows=await api('missions?workspace='+encodeURIComponent(w.id));if(generation!==missionGeneration||w.id!==ws()?.id)return;
    area.replaceChildren();const columns=[['Queued',['queued','blocked','approval']],['Dispatched',['sent','uncertain','dispatching','coordinating','waiting','reviewing','running','needs_input','review']],['Closed',['completed','canceled','failed']]].map(([title,statuses])=>{const lane=el('section',undefined,'mission-lane');lane.append(el('h3',title+' · '+rows.filter(m=>statuses.includes(m.status)).length));area.append(lane);return {lane,statuses};});
@@ -942,7 +971,7 @@ async function renderMissions(){
      const card=el('article',undefined,'ws-card');card.append(el('h3',m.title),el('span',m.status,'tag'),el('p',w.workers[m.worker]?.name+' · '+(w.repositories.find(r=>r.id===m.repo)?.name||'Removed repository'),'muted'),el('p',m.prompt),el('p',m.note,'muted'));
      const act=async(action)=>{if(action==='dispatch'&&!confirm('Send this mission to its bound live agent?'))return;
        try{await ready();await api('missions',{action,id:m.id,workspace:w.id,repo:m.repo,
-         epoch:m.parent?rows.find(root=>root.id===m.parent)?.epoch:m.epoch,decision:m.decisions?.find(d=>d.status==='pending')?.id});await renderMissions();}catch(e){notice(e.message);await renderMissions();}};
+         epoch:m.parent?rows.find(root=>root.id===m.parent)?.epoch:m.epoch,decision:m.decisions?.find(d=>d.status==='pending')?.id});await renderMissions();refreshGameMissionCount();}catch(e){notice(e.message);await renderMissions();refreshGameMissionCount();}};
      if(m.status==='approval'){
       const decision=m.decisions?.find(d=>d.status==='pending');
       if(decision?.action==='worker_launch'){
@@ -956,7 +985,7 @@ async function renderMissions(){
       if(confirm('Have you inspected the mission and confirmed delivery? Continue by sending new instructions in Dialogue.'))act('reconcile');
      }));
      for(const decision of m.decisions||[]){
-      if(decision.status!=='pending')card.append(el('p',decision.action+' · '+decision.status,'muted'));
+      if(decision.status!=='pending')card.append(el('p',decision.action+' · '+(decision.status==='auto_approve'?'Automatically approved (workspace policy)':decision.status==='auto_revoked'?'Automatic approval revoked':decision.status),'muted'));
      }
      const root=m.parent?rows.find(x=>x.id===m.parent):m;
      if(root?.kind==='request'){

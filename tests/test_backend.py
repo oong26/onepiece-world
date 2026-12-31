@@ -22,6 +22,15 @@ class Tests(unittest.TestCase):
         self.core=Fake(self.dir);self.app=App(self.store,self.core,True)
         self.q={"workspace":"office","repo":"repo","worker":0}
     def session(self,action,**kw):return self.app.session({**self.q,"action":action,**kw})
+    def test_auto_dispatch_policy_validation(self):
+        cfg=config(self.dir)
+        cfg["spaces"][0]["autoDispatch"]="true"
+        with self.assertRaises(Invalid):validate(cfg)
+        cfg["spaces"][0]["autoDispatch"]=True
+        cfg["spaces"][0]["persistHistory"]=False
+        with self.assertRaises(Invalid):validate(cfg)
+        cfg["spaces"][0]["persistHistory"]=True
+        self.assertTrue(validate(cfg)["spaces"][0]["autoDispatch"])
     def test_revision(self):
         self.assertEqual(self.store.get()["revision"],1)
         with self.assertRaises(Conflict):self.store.put(config(self.dir),0)
@@ -67,6 +76,11 @@ class Tests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):urllib.request.urlopen(url)
             req=urllib.request.Request(url,headers={"X-OPW-Client":"1"})
             with urllib.request.urlopen(req) as r:self.assertEqual(json.load(r)["revision"],1)
+            count_url=f"http://127.0.0.1:{port}/api/mission-count?workspace=office"
+            with urllib.request.urlopen(urllib.request.Request(count_url,headers={"X-OPW-Client":"1"})) as r:
+                self.assertEqual(json.load(r),{"pending":0})
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(urllib.request.Request(count_url.replace("office","unknown"),headers={"X-OPW-Client":"1"}))
             req=urllib.request.Request(url,data=b"{}",headers={"X-OPW-Client":"1","Content-Type":"application/json","Origin":"https://evil.example"})
             with self.assertRaises(urllib.error.HTTPError):urllib.request.urlopen(req)
         finally:server.shutdown();server.server_close();t.join()

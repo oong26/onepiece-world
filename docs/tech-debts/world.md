@@ -1,10 +1,16 @@
-## TDW-001
-Need to provide "go to latest" message of chat or scroll down the chat on chat dialogue
+# World technical debt
 
-## TDW-002
-Need to showing mission board menu access in game mode or make it more reachable
+## TDW-001 — Go to latest
+**Status: Implemented in v1.3.1; manual UI acceptance pending.**
 
-## TDW-003
-The existing orchestra flow is if the captain give some order to some crew, is always need to approve one by one in mission board -> queued list. So we need to have feature to configure like checkbox "Allow to automate process". If that checkbox is checked, owner doesn't need to always approve the order of crew one by one.
+Provide a Go to Latest button and auto-scroll dialogue when already reading the latest messages. Preserve reading position while new content arrives and reset to latest when switching conversations.
 
-##
+## TDW-002 — Mission Board access in Game Mode
+**Status: Implemented in v1.3.1; manual UI acceptance pending.**
+
+Open Mission Board from the World toolbar, display workspace pending approvals and restore the World without exiting Game Mode.
+
+## TDW-003 — Automated process
+**Status: Implemented in v1.3.1; native integration acceptance pending.**
+
+Workspace checkbox **Allow automated task dispatch** (off by default, history required). Routine Captain worker launches/retries can queue with an auditable automatic decision for that attempt. Dependencies, checkout conflict, runtime capabilities and retry limits remain in effect. Explicit owner decisions and native runtime prompts stay manual; obvious sensitive instructions are held for review. The text guard is advisory, not a security boundary. Disabling the checkbox moves previously auto-approved unlaunched tasks to manual approval; running workers aren't stopped. Imported/duplicated workspaces default to off. See README and acceptance checklist.

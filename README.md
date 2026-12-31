@@ -164,7 +164,7 @@ Each workspace, including Office, uses its saved runtime policy. Existing Office
 
 Managed runs use a disposable working directory for the Captain and an approved checkout for each worker. Standalone turns that return without explicitly finishing or registering child assignments wait for further owner input; cancel from Missions if starting a separate request. Keep the World data directory separate from the checkout. Captains read project documents via the scoped read_project_file tool (relative or in-project absolute paths, UTF-8, first 64 KiB, no symlinks or Git metadata). Owner-selected attachments can be read via read_attachment during the current turn; reattach for a later turn. These tools do not grant shell permission or write access. Large or binary files need a smaller text excerpt. The filesystem profile restricts writes to runtime scratch space and, for workers, the approved checkout with Git metadata protected. Provider credentials must be available to the isolated CLI. OpenCode uses an isolated XDG configuration and may require provider credentials in the environment. Confirm model and credential compatibility on a disposable repository.
 
-OpenCode uses a bounded JSON turn protocol through the same authenticated dispatcher because its standalone MCP discovery did not expose the configured server during local checks. Each tool request is validated before execution. An invalid response or interrupted turn requires owner reconciliation. The Mission Board records decisions and reviews. Worker launch approval expires after 24 hours and covers a single attempt. Codex managed runs explicitly allow the capability-scoped World MCP transport calls without a native interactive prompt. This lets the Captain submit pending assignments and questions to World; the Owner still approves worker launches and explicit decisions in Missions. Worker capabilities only permit recording their own result.
+OpenCode uses a bounded JSON turn protocol through the same authenticated dispatcher because its standalone MCP discovery did not expose the configured server during local checks. Each tool request is validated before execution. An invalid response or interrupted turn requires owner reconciliation. The Mission Board records decisions and reviews. Worker launch approval expires after 24 hours and covers a single attempt. Codex managed runs explicitly allow the capability-scoped World MCP transport calls without a native interactive prompt. This lets the Captain submit pending assignments and questions to World; the Owner still approves explicit decisions in Missions. Worker launches require either explicit per-attempt approval or the opt-in workspace automated dispatch policy. Worker capabilities only permit recording their own result.
 
 ### Runtime extensions and Captain handover (v1.2 RC)
 
@@ -250,7 +250,14 @@ See [acceptance documentation](docs/ACCEPTANCE.md) and the [orchestration specif
 
 Open Observatory to inspect workspace runtime readiness, sessions, mission events and optional reported token usage. Enable workspace history and collection explicitly; configure retention and rate revisions locally. Reports are partial and estimated cost is not an invoice. See [Monitoring guide](docs/monitoring.md) for privacy, model support, estimates, export, upgrade and outstanding acceptance.
 
-**OnePiece World v1.3.0-rc.1**
+### Workflow improvements (v1.3.1)
+
+- Dialogue follows the latest message when you are at the bottom; when reading earlier messages, use **Go to latest** to resume following.
+- Game Mode has a **Mission Board** shortcut with a pending-decision count. Open and close the board without leaving the World.
+- Workspace settings → **Allow automated task dispatch** (requires history; off by default) permits local Captain worker launch decisions, including bounded retries, to queue automatically. Existing manual pending decisions are not auto-approved. Turning the switch off revokes unlaunched automatic approvals. Explicit Owner decisions, interactive runtime permission prompts, handovers and legacy manual missions still need their original gates. Clearly sensitive task instructions are routed to manual review by a conservative text guard, not a semantic security guarantee; only enable automation in a trusted checkout. Work may consume paid provider usage. No runtime permission or sandbox grant is expanded.
+- v1.3.0 provider/browser/load acceptance is still outstanding. v1.3.1 is a development branch version update, not a stable release tag.
+
+**OnePiece World v1.3.1**
 
 This release candidate adds the versioned local adapter SDK, runtime catalog management and Owner-approved Captain handover, built on runtime-independent orchestration. Native macOS provider handover and browser acceptance remain release gates.
 

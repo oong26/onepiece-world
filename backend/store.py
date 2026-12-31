@@ -2,6 +2,17 @@ import json, os, sqlite3, threading, uuid, time
 from pathlib import Path
 from contextlib import contextmanager
 class Conflict(ValueError): pass
+def revoke_automatic_approvals(db,workspace):
+    """Revoke unlaunched policy approvals and restore the normal Owner gate."""
+    rows=db.execute("""SELECT m.id,d.id,d.scope FROM missions m JOIN decisions d ON d.mission=m.id
+        WHERE m.workspace=? AND m.status IN ('queued','blocked') AND d.action='worker_launch'
+        AND d.status='auto_approve' AND d.rowid=(SELECT MAX(rowid) FROM decisions
+        WHERE mission=m.id AND action='worker_launch')""",(workspace,)).fetchall()
+    for mission,decision,scope in rows:
+        db.execute("UPDATE decisions SET status='auto_revoked' WHERE id=?",(decision,))
+        db.execute("INSERT INTO decisions VALUES(?,?,?,?,'pending',?,NULL)",
+                   (uuid.uuid4().hex,mission,"worker_launch",scope,int(time.time())))
+        db.execute("UPDATE missions SET status='approval' WHERE id=?",(mission,))
 class Store:
     def __init__(self, path):
         self.path=Path(path)
@@ -173,6 +184,8 @@ class Store:
                         raise Conflict("Finish or cancel active crew assignments before removing their history.")
                     db.execute("DELETE FROM missions WHERE workspace=?",(wid,))
             for wid,w in existing.items():
+                if w.get("autoDispatch") is not True or w.get("archived") or not w.get("persistHistory"):
+                    revoke_automatic_approvals(db,wid)
                 if not w.get("persistHistory"):
                     db.execute("DELETE FROM runtime_events WHERE address IN (SELECT address FROM conversations WHERE workspace=?)",(wid,))
             for wid, in db.execute("SELECT workspace FROM analytics_settings").fetchall():

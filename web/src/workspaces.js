@@ -14,7 +14,7 @@ export const KEY = 'opw-config-v2';
 export const uid = () => crypto.randomUUID();
 const clean = v => typeof v === 'string' ? v.trim() : '';
 export function fresh(name='New workspace',allowed=['codex','opencode'],id=uid()) {
- return {id,name,description:'',icon:'⚓',color:'#d5b779',archived:false,persistHistory:false,allowed:[...allowed],defaultRuntime:allowed[0],defaultModel:'',repositories:[],activeRepo:null,workers:names.map((name,i)=>({name,role:roles[i],instructions:i===0?'Discuss with Owner and plan delegation. Do not modify code.':'Work within assigned role.',runtime:allowed[0],model:'',enabled:true}))};
+ return {id,name,description:'',icon:'⚓',color:'#d5b779',archived:false,persistHistory:false,autoDispatch:false,allowed:[...allowed],defaultRuntime:allowed[0],defaultModel:'',repositories:[],activeRepo:null,workers:names.map((name,i)=>({name,role:roles[i],instructions:i===0?'Discuss with Owner and plan delegation. Do not modify code.':'Work within assigned role.',runtime:allowed[0],model:'',enabled:true}))};
 }
 export function defaults(){
  return ['office','freelance','personal'].map((id,i)=>({...fresh(id[0].toUpperCase()+id.slice(1),i===0?Object.keys(builtinRuntimes):['codex','opencode'],id),icon:['🏢','💼','🏠'][i]}));
@@ -36,7 +36,7 @@ export function normalize(raw) {
    const w=raw.workers?.[i]||b; const runtime=allowed.includes(w.runtime)?w.runtime:defaultRuntime;
    return {name:clean(w.name)||b.name,role:clean(w.role)||b.role,instructions:typeof w.instructions==='string'?w.instructions:b.instructions,skill:typeof w.skill==='string'?w.skill:'',runtime,model:runtime===w.runtime?clean(w.model):'',enabled:w.enabled!==false};
  });
- return {...base,description:clean(raw.description),icon:clean(raw.icon).slice(0,12)||'⚓',color:/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:base.color,archived:raw.archived===true,persistHistory:raw.persistHistory===true,allowed,defaultRuntime,defaultModel,repositories,activeRepo:repositories.some(r=>r.id===raw.activeRepo)?raw.activeRepo:repositories[0]?.id??null,workers};
+ return {...base,description:clean(raw.description),icon:clean(raw.icon).slice(0,12)||'⚓',color:/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:base.color,archived:raw.archived===true,persistHistory:raw.persistHistory===true,autoDispatch:raw.persistHistory===true&&raw.autoDispatch===true&&!raw.archived,allowed,defaultRuntime,defaultModel,repositories,activeRepo:repositories.some(r=>r.id===raw.activeRepo)?raw.activeRepo:repositories[0]?.id??null,workers};
 }
 export function load(storage) {
  const saved=storage.getItem(KEY); const legacy=storage.getItem('opw-config');
@@ -53,7 +53,7 @@ export function load(storage) {
 export function save(storage,state){storage.setItem(KEY,JSON.stringify(state));}
 export function duplicate(w,name=w.name+' copy'){
  const repositories=w.repositories.map(r=>({...r,id:uid()}));
- return normalize({...structuredClone(w),id:uid(),name,archived:false,repositories,activeRepo:repositories[w.repositories.findIndex(r=>r.id===w.activeRepo)]?.id});
+ return normalize({...structuredClone(w),id:uid(),name,archived:false,autoDispatch:false,repositories,activeRepo:repositories[w.repositories.findIndex(r=>r.id===w.activeRepo)]?.id});
 }
 export function selectActive(state,id){return state.spaces.find(w=>w.id===id&&!w.archived)||state.spaces.find(w=>!w.archived)||null;}
 export function resolveRepository(w){return w?.repositories.find(r=>r.id===w.activeRepo)||null;}

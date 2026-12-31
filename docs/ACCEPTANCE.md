@@ -135,3 +135,13 @@ Do not tag stable v1.2.0 until the outstanding release gates pass.
 - Run `python -m unittest discover -s tests` and `cd web && npm test`.
 - Verify Observatory workspace selection, history consent, collection toggle, rate version, dates, timezone, grouping, page exports and deletion in an isolated database.
 - Confirm native provider usage on macOS with authorized disposable runs; distinguish unavailable data from zero. No stable release until the mandatory v1.3.0 requirements are met.
+
+
+## v1.3.1 workflow acceptance (TDW-001–003)
+
+- Enter Game Mode from World; Mission Board button shows workspace pending decisions. Open board, approve or deny a test assignment, see the count refresh, close with Back to World or Escape. World and Game Mode remain active. Repeat with handover preview/cancel.
+- Open long dialogue, scroll upward, receive a new message; the reading position stays in place and Go to Latest appears. Click it and verify new messages follow. Switch conversations, minimize/restore and expand/restore. Check keyboard scrolling.
+- Test one workspace with history and automation off (manual approval), then explicitly enable automation and dispatch routine local work. Confirm an automatic decision in the Mission Board, exactly one launch per attempt, dependent work waits for accepted results, retries are bounded.
+- Disable while a dependent task is blocked: previously auto-approved unlaunched assignments return to approval, active runs are unaffected. Re-enable; previously manual pending items remain manual. Confirm separate workspace/default/import/duplicate isolation.
+- Explicit Owner decisions and native permission prompts are not auto-accepted; a request containing explicit push/deploy/destructive terms must stay manual. The lexical guard is not a complete semantic classifier or sandbox. Verify with disposable repositories and fake runtimes first.
+- Regression: backend and frontend suites; macOS live provider and browser acceptance still pending from v1.3.0.

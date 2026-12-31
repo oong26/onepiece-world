@@ -88,6 +88,66 @@ class DispatcherTests(unittest.TestCase):
         self.register_turn()
         self.assertEqual(self.call("dispatch_task", **self.data)["status"], "dispatching")
 
+    def enable_auto(self, enabled=True):
+        cfg=self.store.get()["config"]
+        cfg["spaces"][0]["autoDispatch"]=enabled
+        self.store.put(cfg,self.store.get()["revision"])
+
+    def test_auto_dispatch_is_opt_in_and_idempotent(self):
+        self.enable_auto()
+        first=self.app.crew.call(self.token,"dispatch_task",self.data)
+        self.assertEqual(first["status"],"queued")
+        self.assertEqual(self.launches,[])
+        again=self.app.crew.call(self.token,"dispatch_task",self.data)
+        self.assertEqual(again["id"],first["id"])
+        row=self.store.mission(first["id"])
+        decisions=self.app.crew.rows("SELECT * FROM decisions WHERE mission=?",(row["id"],))
+        self.assertEqual(len(decisions),1)
+        self.assertEqual(decisions[0]["status"],"auto_approve")
+        self.assertIsNotNone(decisions[0]["resolved"])
+        self.app.crew.tick()
+        self.assertEqual(self.store.mission(first["id"])["status"],"dispatching")
+        self.app.crew.tick()
+        self.assertEqual(len(self.launches),1)
+
+    def test_auto_dependencies_revocation_and_manual_owner_decisions(self):
+        self.enable_auto()
+        first=self.app.crew.call(self.token,"dispatch_task",self.data)
+        second=self.app.crew.call(self.token,"dispatch_task",{**self.data,"worker":2,"key":"next","depends":[first["id"]]})
+        self.app.crew.tick()
+        self.assertEqual(self.store.mission(second["id"])["status"],"blocked")
+        self.enable_auto(False)
+        self.assertEqual(self.store.mission(second["id"])["status"],"approval")
+        rows=self.app.crew.rows("SELECT status FROM decisions WHERE mission=? ORDER BY rowid",(second["id"],))
+        self.assertEqual([r["status"] for r in rows],["auto_revoked","pending"])
+        self.assertEqual(self.store.mission(first["id"])["status"],"dispatching")
+        self.enable_auto()
+        self.app.crew.tick()
+        self.assertEqual(self.store.mission(second["id"])["status"],"approval")
+        self.assertEqual(len(self.launches),1)
+        self.assertEqual(self.app.crew.call(self.token,"request_owner_approval",{"question":"Proceed?"})["status"],"approval")
+
+    def test_auto_sensitive_task_still_manual(self):
+        self.enable_auto()
+        item=self.app.crew.call(self.token,"dispatch_task",{**self.data,"requirements":"Git push to remote"})
+        self.assertEqual(item["status"],"approval")
+        self.assertEqual(self.launches,[])
+
+    def test_auto_retry_has_fresh_attempt_approval(self):
+        self.enable_auto()
+        first=self.app.crew.call(self.token,"dispatch_task",self.data)
+        self.app.crew.tick()
+        folder=self.app.crew.folder(first["id"])
+        (folder/"result").write_text(json.dumps({"status":"review","note":"First attempt"}))
+        self.app.crew.tick()
+        result=self.app.crew.call(self.token,"reject_result",{"id":first["id"],"feedback":"Try again","key":"repeat"})
+        self.assertEqual(result["status"],"queued")
+        rows=self.app.crew.rows("SELECT * FROM decisions WHERE mission=? AND action='worker_launch' ORDER BY rowid",(first["id"],))
+        self.assertEqual([json.loads(r["scope"])["attempt"] for r in rows],[1,2])
+        self.assertEqual([r["status"] for r in rows],["auto_approve","auto_approve"])
+        self.app.crew.tick()
+        self.assertEqual(len(self.launches),2)
+
     def test_decision_scope_and_revision(self):
         task=self.app.crew.call(self.token,"dispatch_task",self.data)
         self.assertEqual(task["status"],"approval")

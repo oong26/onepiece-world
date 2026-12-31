@@ -176,3 +176,13 @@ header #workspace,header #repository{max-width:220px;min-width:120px}.modalhead,
 .monitor-table table{border-collapse:collapse;width:100%;text-align:left;font-size:.85rem}
 .monitor-table th,.monitor-table td{padding:8px;border-bottom:1px solid var(--border,#64748b55);vertical-align:top;overflow-wrap:anywhere;max-width:240px}
 .monitor-table th{white-space:nowrap}
+
+/* v1.3.1 workflow: latest-message control and in-world mission overlay. */
+#dialoguePanel .rpg-content{position:relative}
+#dialoguePanel .speech{overflow-anchor:none}
+#dialoguePanel .go-latest{position:absolute;right:20px;bottom:14px;z-index:2;padding:7px 12px;border-radius:20px;background:#263b4a;border-color:#bda474;color:#fff0d4;box-shadow:0 3px 12px #0007}
+#gameMissions{display:none}
+.game-mode #gameMissions{display:inline-block}
+#gameMissions.urgent{border-color:#e6ad65;background:#503b24}
+#gameMissionDialog{width:min(1260px,96vw);max-width:96vw;max-height:92vh;overflow:auto;padding:18px}
+#gameMissionDialog .mission-layout{min-width:0}

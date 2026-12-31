@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### v1.3.1
+
+- TDW-001: follow latest chat updates, preserve reading position, and provide a keyboard-accessible Go to Latest control.
+- TDW-002: open Mission Board as an in-world modal with scoped pending approval count and return without exiting Game Mode.
+- TDW-003: opt-in workspace automated worker launch approvals, per-attempt audit records, dependency/retry preservation, manual sensitive/explicit decisions, and revocation for unlaunched work when disabled.
+- v1.3.0 native provider/browser/load acceptance remains pending; no stable release tag.
+
 ### v1.3.0-rc.1
 
 - Add opt-in local Observatory usage records, bounded replay, explicit unknown counters, scoped timeline and session/runtime observations.

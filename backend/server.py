@@ -29,6 +29,8 @@ def validate(config, runtimes=RUNTIMES):
         require(isinstance(w,dict),"Invalid workspace")
         i=ident(w.get("id"));require(i not in ids,"Duplicate workspace ID");ids.add(i)
         text(w.get("name"),80,True)
+        require(type(w.get("autoDispatch",False)) is bool,"Invalid automated dispatch policy")
+        require(not w.get("autoDispatch") or w.get("persistHistory") is True,"Automated dispatch requires workspace history")
         allowed=w.get("allowed")
         require(isinstance(allowed,list) and len(allowed)>0 and all(isinstance(x,str) and x in runtimes for x in allowed),"Invalid runtime policy")
         require(w.get("defaultRuntime") in allowed,"Invalid default runtime")
@@ -409,7 +411,7 @@ def handler_for(app,port):
                     args=q.get("arguments",{})
                     require(isinstance(args,dict),"Invalid dispatcher arguments")
                     with app.lock:return self.response(app.crew.call(auth[7:],q.get("action"),args))
-                if u.path=="/api/health" and not mutate:return self.response({"version":"1.3.0-rc.1","hc":bool(app.core.binary),"execution":app.enabled})
+                if u.path=="/api/health" and not mutate:return self.response({"version":"1.3.1","hc":bool(app.core.binary),"execution":app.enabled})
                 if u.path=="/api/runtimes" and not mutate:
                     inventory=getattr(app.crew.adapters,"inventory",None)
                     if inventory and parse_qs(u.query).get("catalog")==["1"]:
@@ -458,6 +460,12 @@ def handler_for(app,port):
                     return self.response({"path":str(path),"name":path.name or "Project"})
                 if u.path=="/api/session" and mutate:return self.response(app.session(q))
                 if u.path=="/api/terminal" and mutate:return self.response(app.terminal(q))
+                if u.path=="/api/mission-count" and not mutate:
+                    wid=query.get("workspace",[""])[0];app.workspace(wid)
+                    with app.store.db() as db:
+                        count=db.execute("""SELECT count(*) FROM missions m WHERE m.workspace=? AND m.status='approval'
+                            AND EXISTS (SELECT 1 FROM decisions d WHERE d.mission=m.id AND d.status='pending')""",(wid,)).fetchone()[0]
+                    return self.response({"pending":count})
                 if u.path=="/api/missions":
                     if mutate:
                         if q.get("action") in ("approve","deny","reconcile","cancel"):
