@@ -12,7 +12,7 @@
 - [ ] Stop server; verify original Herdr App and terminal sessions remain running.
 - [ ] Backup SQLite. Verify locally manually before confidential office use.
 
-Do not declare final release ready until actual target checks pass. Missing roadmap items: autonomous orchestration with safety rules, larger world map, PR/write worktree management, structured provider-specific telemetry and richer terminal control.
+Do not declare final release ready until actual target checks pass. Remaining roadmap items include broader Captain runtime coverage, larger world map, PR/write worktree management, structured provider-specific telemetry and richer terminal control.
 
 ## RC.2 character-first acceptance
 - [ ] Back up RC.1, start RC.2 using the same data path, confirm prior bound terminal is in the conversation picker.
@@ -66,3 +66,17 @@ Do not declare final release ready until actual target checks pass. Missing road
 - Attach two harmless local files and verify names, removal, combined size limit, send confirmation, and agent access to local paths. Check direct terminal controls and runtime-specific command menu after installing xterm.
 - Select a temporary committed Git repo; modify staged/unstaged and untracked files; inspect diffs. Create a new worktree with an unused branch and register as project. Launch an agent there; check main checkout unchanged.
 - Check layout visually in Chrome at desktop and narrow widths; no real Mac/Chrome acceptance claimed in packaged unit tests.
+
+## Registered crew acceptance
+
+Use a disposable Git project and workspace with persistent history and execution enabled. Launch a new Claude Captain from its original crew slot. Resolve the runtime trust prompt for the disposable project. Assign a custom engineering role to an enabled worker and leave its model blank to exercise default resolution.
+
+Run the browser check with `TEST_URL` pointing to the disposable local World server, `TEST_PROMPT` containing the ordinary owner request, and `TEST_WORKER` set to the expected zero-based slot. Set `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` if using an existing Playwright and Chrome installation.
+
+```sh
+node tests/browser-crew.cjs
+```
+
+The check submits the request through dialogue, verifies parent and worker identities, waits for review and a persisted final report, and checks the rendered Mission Board. For an endpoint change, independently invoke the changed handler and assert its response. Repeat after moving the suitable role to a different enabled slot. Change the worker to Codex to check mixed-runtime dispatch. Keep the selected workspace open for any owner approvals.
+
+`bash scripts/install.sh` runs the backend and migration regressions, MCP transport test and scheduler tests. `npm --prefix web test` runs frontend unit tests. A fresh authenticated OpenCode worker run remains an outstanding runtime acceptance check.

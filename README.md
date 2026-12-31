@@ -93,7 +93,7 @@ World and Command Deck now share a metadata-only snapshot from the backend's exi
 
 ## Mission Board / Shipyard / Observatory
 
-- Mission Board: select workspace/repo and worker, enable persistent history in workspace settings if you wish to save mission prompts. Create queue items, dispatch a queued task explicitly to its bound worker, mark owner-confirmed completion, or cancel an unsent task. An uncertain submission is not retried. Dispatch does not mean completion. Dispatched agent work must be stopped using the actual CLI. This is a manual queue, not automatic orchestration.
+- Mission Board: select workspace/repo and worker, enable persistent history in workspace settings if you wish to save mission prompts. Create queue items, dispatch a queued task explicitly to its bound worker, mark owner-confirmed completion, or cancel an unsent task. An uncertain submission is not retried. Dispatch does not mean completion. Dispatched agent work must be stopped using the actual CLI. These controls apply to manually created missions. Captain-created assignments use the review workflow below.
 - Shipyard: read-only inspection of existing worktrees, changed files, staged/unstaged patches and untracked previews. Optional confirmed creation of a new worktree and branch; no automatic commit, merge, or removal.
 - Observatory: backend and hc detection, execution setting. Provider tokens, quota, cost and GitHub PR connections are not connected.
 - Config edits are revision-checked. Removed workspace/repo bindings are cleaned without closing CLI sessions. Disabled worker bindings and conversations are retained; existing terminals continue running and can be accessed again after re-enabling. Turning off history persistence or deleting workspace removes its stored mission prompts; browser history follows existing retention policy. Saved configuration, history and DB backups are private, unencrypted files.
@@ -117,7 +117,7 @@ Backend listens only on 127.0.0.1. API checks host, explicit local client header
 | Mission queue | Explicit dispatch and manual completion |
 | Git status / branches / worktree list | Read-only |
 | New Grand Line islands, interactive locations, Phaser/React rewrite | Not implemented |
-| Automated multi-agent delegation, dependencies, handoff | Not implemented |
+| Registered delegation, dependencies and review | Claude Captain via World MCP; see runtime table below |
 | GitHub PR / worktree creation | Not implemented |
 | Provider quota, token/cost reporting, automatic routing | Not implemented |
 | Full real-runtime acceptance on MacBook | Pending |
@@ -161,3 +161,21 @@ OPW_PORT=8788 bash scripts/start.sh --enable-exec
 ```
 
 Open http://127.0.0.1:8788. Valid unprivileged ports: 1024–65535. The server still binds only to loopback, and origin/host checks use the chosen port. An unavailable port reports an error instead of silently starting on another port. SQLite data, crew configuration, mission records, and Herdr conversation mappings use the same data directory on any port; browser-local chat history is origin-specific and does not automatically transfer. Return to the old origin to read its history. Keep only one server against the same database when upgrading. There is no requirement to change Herdr's app/core ports.
+
+## Delegating work from Captain dialogue
+
+History is opt-in. Open Workspaces → Edit / Rename → enable “Persist dialogue history, Captain requests and mission results locally” → Save workspace. This setting applies to existing and new conversations. The Captain composer blocks submission until enabled; drafts remain available. Detach Live terminal and use Dialogue for new work requests. Raw PTY input cannot register a request and is not an orchestration submission channel. Managed Captain slash commands are disabled; choose the model before creating a conversation.
+
+Start the app with `bash scripts/start.sh --enable-exec`. In workspace settings, select the project and enable persistent history so Missions can save assignments, results and review decisions. Configure the first crew slot as a Claude runtime, then launch a new conversation for that member. Its runtime label should show **Crew dispatcher**. Complete any trust or provider prompt in the registered terminal. Submit an ordinary request, for example “Change the greeting handler to return HTTP 202 and check its response.” The Captain can inspect configured roles and instructions, assign implementation, wait for results and report its findings. Roles and names can be changed in Crew Builder.
+
+| Runtime | Captain | Registered worker |
+| --- | --- | --- |
+| Claude Code | Restricted tool set with the World MCP dispatcher and read-only inspection | Interactive Herdr conversation with task-scoped reporting. Use Captain’s Call for runtime approvals. |
+| Codex | Crew dispatch unavailable | One Herdr terminal per assignment running `codex exec` with the configured model and native final-message output. Use a Git checkout accepted by the runtime. |
+| OpenCode | Crew dispatch unavailable | One Herdr terminal per assignment running `opencode run --format json`. Successful provider execution still needs verification on this installation. |
+
+The dispatcher uses the existing workspace, repository and crew slot as its identity. Claude requires a version supporting `--restricted`, `--strict-mcp-config`, `--tools` and MCP. Legacy or externally attached Captain sessions can still be accessed through Terminal. New managed worker attempts use the effective runtime/model and a snapshot of the member’s configuration. Editing a queued member’s configuration requires reassignment. An empty model inherits the applicable workspace or runtime default.
+
+Missions records the parent request, assignee, task ID, prerequisites, attempt, Herdr address, result and state transitions. A completed worker turn goes to Captain review before dependent work can start. Work on overlapping checkout paths is serialized. A confirmed failure can be retried explicitly with a stable retry key, up to three attempts. When delivery is uncertain, inspect the registered conversation and its task before canceling or assigning follow-up work. Direct terminal activity outside the managed scheduler remains under the owner’s control.
+
+The additive SQLite migration extends `missions` and adds `mission_events`, `mission_retries`, `captain_sessions` and `worker_sessions`. Per-session bridge credentials and in-flight worker inputs use the private `crew-runs` directory beside the database. Restart with the same data directory and port for live MCP connections. Use one server per data directory. A SQLite backup contains durable task records. Active runtimes and their private bridge files belong to the running installation.

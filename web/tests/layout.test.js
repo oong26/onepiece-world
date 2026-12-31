@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
+import {makeNavigation} from '../src/navigation.js';
+import {placeLabels} from '../src/labels.js';
+import {advanceRoute,segmentDuration} from '../src/world-motion.js';
+const map=JSON.parse(readFileSync(new URL('../assets/world-map.json',import.meta.url))).layout;
+const all=Array(10).fill(true);
+test('each zone gives ten crew unique slots',()=>{for(const s of ['blocked','working','idle','done']){const t=makeNavigation(map).targets(Array(10).fill(s),all);assert.equal(new Set(t.map(p=>p.x+','+p.y)).size,10,s);for(let i=0;i<10;i++)for(let j=i+1;j<10;j++)assert.ok(Math.hypot(t[i].x-t[j].x,t[i].y-t[j].y)>=22,s);}});
+test('every slot is reachable from every station',()=>{const nav=makeNavigation(map);for(const slots of Object.values(map.zoneSlots))for(const [x,y] of slots)for(const home of nav.homes)assert.ok(nav.path(home,{x,y}).length,x+','+y);});
+test('agents keep their slot while staying in a zone',()=>{const nav=makeNavigation(map),s=Array(10).fill('working');const a=nav.targets(s,all);s[0]='done';const b=nav.targets(s,all);assert.deepEqual(a.slice(1),b.slice(1));});
+test('visible labels never overlap',()=>{const items=Array.from({length:12},(_,i)=>({x:200+(i%4)*8,y:200+i,w:80,priority:i}));const out=placeLabels(items,{x:0,y:0,w:960,h:540});assert.ok(out.length>1);for(const a of out)for(const b of out)if(a!==b)assert.ok(a.box.x+a.box.w<=b.box.x||b.box.x+b.box.w<=a.box.x||a.box.y+a.box.h<=b.box.y||b.box.y+b.box.h<=a.box.y);});
+test('a route segment lasts 300-700ms',()=>{assert.equal(segmentDuration(1),300);assert.equal(segmentDuration(999),700);const p={x:0,y:0,route:[{x:80,y:0}]};for(let i=0;i<32;i++)advanceRoute(p,16);assert.equal(p.x,80);assert.equal(p.route.length,0);});
+test('ten done crew all stay on the upper deck',()=>{assert.equal(map.zoneSlots.done.length,10);const t=makeNavigation(map).targets(Array(10).fill('done'),all);assert.ok(t.every(p=>p.y<=190&&p.x>540));});

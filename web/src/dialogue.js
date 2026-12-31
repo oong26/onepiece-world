@@ -6,7 +6,7 @@ export function chromeLine(line){
  const x=line.trim();
  return !x||/^[─━═_╭╮╰╯│┌┐└┘╱╲╴╵╶╷\-\s]+$/.test(x)||/^\[hc\] incomplete:/.test(x)||/^(?:[▸▻▶⏵»›❯>]+)?\s*(?:auto mode on|shift\+tab|[?] for shortcuts|\d+% context left|bypass permissions|accept edits|plan mode)/i.test(x);
 }
-export function latestExcerpt(raw){
+export function latestExcerpt(raw, allBlocks=false){
  const lines=cleanScreen(raw).split('\n');
  let blocks=[],block=null;
  for(const line of lines){
@@ -17,8 +17,8 @@ export function latestExcerpt(raw){
   }
  }
  if(block?.length)blocks.push(block.join('\n').trim());
- if(blocks.length)return {text:blocks.at(-1).slice(-5000),kind:'agent excerpt'};
- return {text:lines.filter(x=>!chromeLine(x)).slice(-12).join('\n').slice(-5000),kind:'terminal excerpt'};
+ if(blocks.length)return {text:allBlocks?blocks.join('\n\n'):blocks.at(-1),kind:'agent excerpt'};
+ return {text:lines.filter(x=>!chromeLine(x)).join('\n'),kind:'terminal excerpt'};
 }
 export function newScreen(before,after){
  const old=cleanScreen(before),next=cleanScreen(after);
@@ -65,4 +65,19 @@ export function legacyMessages(raw){
  }
  if(entry&&entry.text.trim())out.push(entry);
  return out.map(m=>({...m,text:m.text.trim()})).slice(-200);
+}
+
+// Recover Claude assistant turns from screen captures, not provider transcripts.
+export function claudeTurns(raw){
+ const out=[];let current=null,tools=[];
+ const flush=()=>{if(!current)return;const text=current.lines.join('\n').trim();if(text){const id=text.split('\n')[0].trim();const old=out.findIndex(x=>x.id===id);const item={id,text,tools:current.tools,at:current.at||null};if(old<0)out.push(item);else if(text.length>=out[old].text.length)out[old]=item;}current=null;};
+ for(const line of cleanScreen(raw).split('\n')){
+  const s=line.trim();
+  if(/[▐▛▜▝▝].*Claude Code|^❯|^※ recap:/.test(s)){flush();tools=[];continue;}
+  const done=s.match(/^[✻✽✶✳].*?done\s+(.+)$/);if(done){if(current)current.at=done[1];flush();continue;}
+  if(/^(?:Searched for|Called crew|Read \d+|Ran \d+|Searching for).*?(?:ctrl\+o|times|files?)/i.test(s)){tools.push(s);continue;}
+  if(/^⏺\s+/.test(s)){flush();current={lines:[s.replace(/^⏺\s+/, '')],tools};tools=[];continue;}
+  if(current&&!/^\[hc\]|^▸▸/.test(s))current.lines.push(line.replace(/^  /,''));
+ }
+ flush();return out;
 }

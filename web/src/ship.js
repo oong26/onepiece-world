@@ -8,7 +8,7 @@ export const defaultMap={
   spawn:{x:392,y:224}
 };
 function pointInPolygon(x,y,p){let inside=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const [xi,yi]=p[i],[xj,yj]=p[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)inside=!inside;}return inside;}
-export function walkable(map,x,y){return [[-9,0],[9,0],[0,-8],[0,8]].every(([a,b])=>pointInPolygon(x+a,y+b,map.deck))&&!map.obstacles.some(o=>x+8>o.x&&x-8<o.x+o.w&&y+7>o.y&&y-7<o.y+o.h);}
+export function walkable(map,x,y){return [[-9,0],[9,0],[0,-8],[0,8]].every(([a,b])=>[map.deck,...(map.extraDecks||[])].some(poly=>pointInPolygon(x+a,y+b,poly)))&&!map.obstacles.some(o=>x+8>o.x&&x-8<o.x+o.w&&y+7>o.y&&y-7<o.y+o.h);}
 export function validateMap(m){
  const validPoint=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
  if(!m||m.width!==960||!Number.isInteger(m.height)||m.height<400||m.height>800||!Array.isArray(m.deck)||m.deck.length<3||!m.deck.every(validPoint)||!Array.isArray(m.stations)||m.stations.length!==10||!m.stations.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))||!Array.isArray(m.obstacles)||!m.obstacles.every(o=>[o.x,o.y,o.w,o.h].every(Number.isFinite)&&o.w>0&&o.h>0)||(m.spriteScale!==undefined&&(!Number.isFinite(m.spriteScale)||m.spriteScale<1||m.spriteScale>3))||!m.spawn||!Number.isFinite(m.spawn.x)||!Number.isFinite(m.spawn.y))throw Error('Invalid map layout.');

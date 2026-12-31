@@ -42,6 +42,7 @@ def extract_sessions(raw):
         status=row.get("status")
         if isinstance(status,dict): status=status.get("state")
         agent=row.get("agent")
+        if isinstance(agent,str): program=agent
         if isinstance(agent,dict):
             status=agent.get("status") or status
             program=agent.get("app") or program
@@ -63,6 +64,17 @@ class Core:
         if not self.binary: raise CoreError("hc is not installed or not in PATH. Run scripts/doctor.sh")
         return self.runner([self.binary,*args])
     def list(self): return extract_sessions(parse_json(self.call("ls","--json")))
+    def finished_attempt(self, addr, directory, key, task):
+        data=parse_json(self.call("get","--json",address(addr)))
+        if not isinstance(data,dict) or data.get("address")!=addr or data.get("state")!="finished":
+            return None
+        if not data.get("cwd") or Path(data["cwd"]).resolve()!=Path(directory):
+            return None
+        labels=data.get("labels") or {}
+        for label,value in zip(("opw.workspace","opw.repo","opw.worker","opw.task"),(*key,task)):
+            if str(labels.get(label))!=str(value):return None
+        code=data.get("exit_code")
+        return code if type(code) is int else None
     def read(self,a): return self.call("read",address(a),"--lines","100")[-40000:]
     def send(self,a,text):
         if not isinstance(text,str) or not text.strip() or len(text)>16000 or "\x00" in text:
@@ -75,9 +87,11 @@ class Core:
     def launch(self, workspace, repo, worker_index, worker, path):
         argv=list(RUNTIMES[worker["runtime"]])
         if worker.get("model"): argv.extend(["--model",worker["model"]])
-        raw=parse_json(self.call("run","--json","--keep","--cwd",path,
+        return self.launch_command(workspace, repo, worker_index, path, argv, keep=True)
+    def launch_command(self, workspace, repo, worker_index, path, argv, keep=False, labels=()):
+        raw=parse_json(self.call("run","--bg","--json",*(["--keep"] if keep else []),"--cwd",path,
             "--label","opw.workspace="+workspace,"--label","opw.repo="+repo,
-            "--label","opw.worker="+str(worker_index),"--",*argv))
+            "--label","opw.worker="+str(worker_index),*labels,"--",*argv))
         if isinstance(raw,dict):
             for key in ("address","id","terminal"):
                 val=raw.get(key)

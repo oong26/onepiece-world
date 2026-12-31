@@ -20,6 +20,43 @@ class Store:
             cols={r[1] for r in db.execute("PRAGMA table_info(conversations)")}
             for col in ("runtime","model"):
                 if col not in cols:db.execute("ALTER TABLE conversations ADD COLUMN "+col+" TEXT")
+            columns={r[1] for r in db.execute("PRAGMA table_info(missions)")}
+            for name, declaration in {
+                "kind":"TEXT", "parent":"TEXT", "request_key":"TEXT", "criteria":"TEXT",
+                "depends":"TEXT", "address":"TEXT", "snapshot":"TEXT", "directory":"TEXT",
+                "attempt":"INTEGER DEFAULT 0", "notification":"TEXT"
+            }.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE missions ADD COLUMN {name} {declaration}")
+            db.executescript("""
+                CREATE UNIQUE INDEX IF NOT EXISTS mission_request_key ON missions(parent,request_key);
+                CREATE TABLE IF NOT EXISTS mission_events (
+                    seq INTEGER PRIMARY KEY, mission TEXT NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL);
+                CREATE INDEX IF NOT EXISTS mission_event_lookup ON mission_events(mission,seq);
+                CREATE TRIGGER IF NOT EXISTS mission_created AFTER INSERT ON missions BEGIN
+                    INSERT INTO mission_events(mission,status,created) VALUES(new.id,new.status,strftime('%s','now'));
+                END;
+                CREATE TRIGGER IF NOT EXISTS mission_updated AFTER UPDATE OF status ON missions
+                WHEN new.status != old.status BEGIN
+                    INSERT INTO mission_events(mission,status,created) VALUES(new.id,new.status,strftime('%s','now'));
+                END;
+                CREATE TRIGGER IF NOT EXISTS mission_removed AFTER DELETE ON missions BEGIN
+                    DELETE FROM mission_events WHERE mission=old.id;
+                END;
+                CREATE TABLE IF NOT EXISTS mission_retries (
+                    mission TEXT, request_key TEXT, PRIMARY KEY(mission,request_key));
+                CREATE TABLE IF NOT EXISTS worker_sessions (
+                    token_hash TEXT PRIMARY KEY, mission TEXT UNIQUE NOT NULL);
+                CREATE TRIGGER IF NOT EXISTS worker_session_removed AFTER DELETE ON missions BEGIN
+                    DELETE FROM worker_sessions WHERE mission=old.id;
+                    DELETE FROM mission_retries WHERE mission=old.id;
+                END;
+                CREATE TABLE IF NOT EXISTS captain_sessions (
+                    token_hash TEXT PRIMARY KEY, address TEXT UNIQUE, workspace TEXT, repo TEXT, fingerprint TEXT);
+                CREATE TRIGGER IF NOT EXISTS captain_forgotten AFTER DELETE ON conversations BEGIN
+                    DELETE FROM captain_sessions WHERE address=old.address;
+                END;
+            """)
         os.chmod(self.path,0o600)
     @contextmanager
     def db(self):
@@ -49,6 +86,8 @@ class Store:
                     db.execute("DELETE FROM conversations WHERE address=?",(addr,))
             for wid, in db.execute("SELECT DISTINCT workspace FROM missions").fetchall():
                 if wid not in existing or not existing[wid].get("persistHistory"):
+                    if db.execute("SELECT 1 FROM missions WHERE workspace=? AND kind IS NOT NULL AND status NOT IN ('completed','canceled','failed')",(wid,)).fetchone():
+                        raise Conflict("Finish or cancel active crew assignments before removing their history.")
                     db.execute("DELETE FROM missions WHERE workspace=?",(wid,))
             rev=revision+1
             db.execute("INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",(rev,json.dumps(config)))
@@ -85,10 +124,13 @@ class Store:
     def missions(self,workspace):
         with self.db() as db:
             db.row_factory=sqlite3.Row
-            return [dict(r) for r in db.execute("SELECT * FROM missions WHERE workspace=? ORDER BY created DESC,id", (workspace,))]
+            missions={r["id"]:dict(r) for r in db.execute("SELECT * FROM missions WHERE workspace=? ORDER BY created DESC,rowid DESC",(workspace,))}
+            for event in db.execute("SELECT e.* FROM mission_events e JOIN missions m ON m.id=e.mission WHERE m.workspace=? ORDER BY e.seq",(workspace,)):
+                missions[event["mission"]].setdefault("events",[]).append({"status":event["status"],"created":event["created"]})
+            return list(missions.values())
     def create_mission(self,key,title,prompt):
         id=uuid.uuid4().hex
-        with self.db() as db: db.execute("INSERT INTO missions VALUES(?,?,?,?,?,?,?,?,?)",(id,*key,title,prompt,"queued",int(time.time()),""))
+        with self.db() as db: db.execute("INSERT INTO missions(id,workspace,repo,worker,title,prompt,status,created,note) VALUES(?,?,?,?,?,?,?,?,?)",(id,*key,title,prompt,"queued",int(time.time()),""))
         return id
     def mission(self,id):
         with self.db() as db:

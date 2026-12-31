@@ -1,0 +1,26 @@
+# Dependencies (restore with: npm install)
+node_modules/
+
+# macOS
+.DS_Store
+__MACOSX/
+._*
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Test coverage
+coverage/
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Note: vendor/ is intentionally NOT ignored; the terminal view loads it directly.

@@ -26,3 +26,13 @@ test('legacy history migrates known markers without treating send acknowledgemen
  assert.deepEqual(entries.map(x=>[x.role,x.text]),[['owner','hello'],['owner','check tests'],['agent','Tests passed']]);
  assert(entries.every(x=>x.legacy&&x.at===null));
 });
+
+test('long unstructured excerpt preserves its beginning',()=>{
+ const raw=Array.from({length:80},(_,i)=>`line ${i} ${'x'.repeat(100)}`).join('\n');
+ assert.equal(latestExcerpt(raw).text,raw);
+});
+test('long agent excerpt and multiple blocks preserve response text',()=>{
+ const long='x'.repeat(7000);
+ assert.equal(latestExcerpt('• '+long).text,long);
+ assert.equal(latestExcerpt('• first\n• second',true).text,'first\n\nsecond');
+});
